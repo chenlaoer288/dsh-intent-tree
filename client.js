@@ -1,0 +1,2787 @@
+(() => {
+  try {
+    window.__ModuleLoader__.load({
+      id: "dsh-intent-tree",
+      factory: (require) => {
+        var module = { exports: {} };
+        var exports = module.exports;
+        Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
+        const react = require("react");
+        const h = react.createElement;
+        const { useState, useEffect, useCallback, useRef, useMemo } = react;
+
+        const PLUGIN_ID = "dsh-intent-tree";
+        const API_BASE = "/dsh-intent-tree";
+        const STORAGE_KEY = "dsh-intent-tree:ui-v1";
+
+        /* ── Host references populated lazily in apply(ctx) ── */
+        let hostCtx = null;
+        let hostSessions = null;
+        let hostWorkspace = null;
+        let hostConversation = null;
+
+        /* ── Shared overlay open/layout store ── */
+        function loadUiPrefs() {
+          try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) {
+              const p = JSON.parse(raw);
+              if (p && typeof p === "object") return p;
+            }
+          } catch { /* ignore */ }
+          return {};
+        }
+
+        function saveUiPrefs(next) {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+              mode: next.mode,
+              dockHeightVh: next.dockHeightVh,
+              floatRect: next.floatRect,
+              pillPos: next.pillPos,
+              opacity: next.opacity,
+            }));
+          } catch { /* ignore */ }
+        }
+
+        function detectSurfaceInfo() {
+          const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
+          const plat = typeof navigator !== "undefined" ? String(navigator.platform || "") : "";
+          const port = typeof location !== "undefined" ? String(location.port || "") : "";
+          const isMac = /mac/i.test(plat) || /macintosh|mac os x/i.test(ua);
+          const isElectron = /electron/i.test(ua) || port === "43120";
+          const safeTopPx = isElectron ? (isMac ? 42 : 44) : 10;
+          const shortcutLabel = isMac ? "⌥⇧T" : "Alt+Shift+T";
+          return { isMac, isElectron, safeTopPx, shortcutLabel };
+        }
+        const SURFACE = detectSurfaceInfo();
+        const SAFE_TOP_PX = SURFACE.safeTopPx;
+        function detectLightTheme() {
+          try {
+            if (typeof document === "undefined") return false;
+            const root = document.documentElement;
+            const dt = String(root.getAttribute("data-theme") || document.body?.getAttribute("data-theme") || "").toLowerCase();
+            if (dt === "light") return true;
+            if (dt === "dark") return false;
+            if (root.classList.contains("light") || document.body?.classList.contains("light")) return true;
+            if (root.classList.contains("dark") || document.body?.classList.contains("dark")) return false;
+            const bg = window.getComputedStyle(document.body).backgroundColor || "";
+            const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            if (m) {
+              const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+              return lum > 0.62;
+            }
+          } catch { /* ignore */ }
+          return false;
+        }
+        const saved = loadUiPrefs();
+        let overlayState = {
+          open: false,
+          mode: saved.mode || "float", // "quarter" | "half" | "float" | "wide"
+          dockHeightVh: typeof saved.dockHeightVh === "number" ? saved.dockHeightVh : 30,
+          floatRect: saved.floatRect
+            ? {
+                x: Math.max(8, Number(saved.floatRect.x || 64)),
+                y: Math.max(SAFE_TOP_PX, Number(saved.floatRect.y || 54)),
+                w: Math.max(520, Number(saved.floatRect.w || 900)),
+                h: Math.max(240, Number(saved.floatRect.h || 340)),
+              }
+            : { x: 64, y: 54, w: 900, h: 340 },
+          pillPos: saved.pillPos
+            ? {
+                right: Math.max(12, Number(saved.pillPos.right ?? 20)),
+                top: Math.max(SAFE_TOP_PX + 4, Number(saved.pillPos.top ?? 52)),
+              }
+            : { right: 20, top: 52 },
+          opacity: typeof saved.opacity === "number" ? Math.max(0.3, Math.min(1, saved.opacity)) : 0.94,
+          toast: null,
+        };
+        const overlayListeners = new Set();
+
+        function setOverlay(patch) {
+          overlayState = Object.assign({}, overlayState, typeof patch === "function" ? patch(overlayState) : patch);
+          saveUiPrefs(overlayState);
+          for (const fn of overlayListeners) {
+            try { fn(overlayState); } catch { /* ignore */ }
+          }
+        }
+
+        let toastTimer = null;
+        function showToast(text, kind) {
+          if (toastTimer) clearTimeout(toastTimer);
+          setOverlay({ toast: { text: String(text || ""), kind: kind || "info", ts: Date.now() } });
+          toastTimer = setTimeout(() => {
+            setOverlay({ toast: null });
+          }, 3200);
+        }
+
+        function useOverlayState() {
+          const [st, setSt] = useState(overlayState);
+          useEffect(() => {
+            overlayListeners.add(setSt);
+            setSt(overlayState);
+            return () => overlayListeners.delete(setSt);
+          }, []);
+          return st;
+        }
+
+        /* ── HTTP helper ── */
+        async function apiJson(subPath, init) {
+          const url = new URL(API_BASE + subPath, window.location.origin).toString();
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 30000);
+          try {
+            const resp = await fetch(url, Object.assign({
+              cache: "no-store",
+              credentials: "same-origin",
+              signal: ctrl.signal,
+            }, init || {}));
+            const txt = await resp.text();
+            let data = null;
+            try { data = txt ? JSON.parse(txt) : null; } catch {
+              throw new Error(resp.status + " non-JSON: " + txt.slice(0, 120));
+            }
+            if (!resp.ok) {
+              throw new Error((data && (data.error || data.message)) || (resp.status + " " + resp.statusText));
+            }
+            return data;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        /* ── Active Session & Composer Bridge (verified on DSH 0.2.2-rc.5) ── */
+        function getActiveSessionId() {
+          try {
+            const sel = hostWorkspace && hostWorkspace.selection && typeof hostWorkspace.selection.getSnapshot === "function"
+              ? hostWorkspace.selection.getSnapshot()
+              : null;
+            if (sel && typeof sel.sessionId === "string" && sel.sessionId) return sel.sessionId;
+          } catch { /* ignore */ }
+          try {
+            const snap = hostSessions && hostSessions.list && typeof hostSessions.list.getSnapshot === "function"
+              ? hostSessions.list.getSnapshot()
+              : null;
+            if (snap && typeof snap.current === "string" && snap.current) return snap.current;
+          } catch { /* ignore */ }
+          try {
+            const m = String(window.location.pathname || window.location.hash || "").match(/session-[a-zA-Z0-9_-]+/);
+            if (m) return m[0];
+          } catch { /* ignore */ }
+          return "";
+        }
+
+        /**
+         * Read real session titles directly from DSH Client SessionController (`ctx.sessions.list`).
+         * Guarantees exact sidebar titles (e.g. "Refactor auth token refresh") instead of workspace folder names ("workspace").
+         */
+        function readClientSessionCatalog() {
+          const byId = new Map();
+          const ordered = [];
+          try {
+            const snap = hostSessions && hostSessions.list && typeof hostSessions.list.getSnapshot === "function"
+              ? hostSessions.list.getSnapshot()
+              : null;
+            if (!snap || !snap.byId) return { byId, ordered };
+            const ids = Array.isArray(snap.ids) && snap.ids.length > 0 ? snap.ids : Object.keys(snap.byId);
+            const projs = snap.projectionsBySession || {};
+            for (const id of ids) {
+              const row = snap.byId[id];
+              if (!row) continue;
+              const projTitle = (row.projectionValues && typeof row.projectionValues.title === "string" && row.projectionValues.title.trim())
+                || (projs[id] && projs[id].values && typeof projs[id].values.title === "string" && projs[id].values.title.trim())
+                || "";
+              const realTitle = (typeof row.title === "string" && row.title.trim())
+                || projTitle
+                || (typeof row.displayTitle === "string" && row.displayTitle.trim())
+                || "";
+              const item = {
+                sessionId: String(id),
+                title: realTitle,
+                cwd: String(row.cwd || ""),
+                origin: row.origin || "user",
+                blank: Boolean(row.blank),
+                updatedAt: Number(row.updatedAt || 0),
+                running: Boolean(row.running),
+              };
+              byId.set(item.sessionId, item);
+              if (item.origin !== "subagent" && !item.blank) {
+                ordered.push(item);
+              }
+            }
+          } catch { /* ignore */ }
+          return { byId, ordered };
+        }
+
+        function mergeSessionLists(apiSessions, activeSid) {
+          const { byId: clientById, ordered: clientOrdered } = readClientSessionCatalog();
+          const mergedMap = new Map();
+
+          // Start from DSH client's authoritative sidebar list (already has real titles & activity order)
+          for (const c of clientOrdered) {
+            mergedMap.set(c.sessionId, Object.assign({
+              cachedLlmNodes: 0,
+              cachedTotalNodes: 0,
+              cachedCompactions: 0,
+            }, c));
+          }
+
+          // Enrich with Host API stats (cached compaction counts / LLM node counts) and any extra sessions
+          for (const s of (apiSessions || [])) {
+            if (!s || !s.sessionId) continue;
+            if (s.origin === "subagent") continue;
+            const c = clientById.get(s.sessionId);
+            if (c && c.blank && s.sessionId !== activeSid) continue;
+            const wsName = String(s.workspaceName || "").trim();
+            const apiTitleLooksLikeWorkspace = !s.title || s.title === s.sessionId || (wsName && s.title === wsName);
+            const bestTitle = (c && c.title && (!wsName || c.title !== wsName))
+              ? c.title
+              : (!apiTitleLooksLikeWorkspace ? s.title : ((c && c.title) || s.title || s.sessionId));
+
+            const prev = mergedMap.get(s.sessionId) || {};
+            mergedMap.set(s.sessionId, Object.assign({}, prev, s, {
+              title: bestTitle,
+              updatedAt: Math.max(Number(prev.updatedAt || 0), Number(s.updatedAt || 0)),
+            }));
+          }
+
+          const arr = Array.from(mergedMap.values());
+          arr.sort((a, b) => {
+            if (a.sessionId === activeSid) return -1;
+            if (b.sessionId === activeSid) return 1;
+            return (b.updatedAt || 0) - (a.updatedAt || 0);
+          });
+          return arr;
+        }
+
+        function getConversationInput(sessionId) {
+          if (!sessionId) return null;
+          try {
+            const conv = hostConversation || (hostCtx && typeof hostCtx.get === "function" ? hostCtx.get("conversation") : null);
+            const input = conv && conv.input;
+            if (!input) return null;
+            if (typeof input.shell === "function") {
+              try {
+                const sh = input.shell(sessionId);
+                if (sh) return sh;
+              } catch { /* not retained yet */ }
+            }
+            const sess = hostSessions || (hostCtx && typeof hostCtx.get === "function" ? hostCtx.get("sessions") : null);
+            const actx = sess && typeof sess.scope === "function" ? sess.scope(sessionId) : null;
+            if (actx && typeof input.for === "function") {
+              return input.for(actx);
+            }
+          } catch { /* ignore */ }
+          return null;
+        }
+
+        /**
+         * Inject summarized node text into the CURRENT active conversation composer.
+         * mode: "quote" (native atomic quote chip) | "draft" (append plain markdown text) | "copy"
+         */
+        async function releaseToCurrentSession(text, summaryLabel, mode) {
+          const payload = String(text || "").trim();
+          if (!payload) return false;
+
+          if (mode === "copy") {
+            try {
+              await navigator.clipboard.writeText(payload);
+              showToast("已复制到剪贴板", "ok");
+              return true;
+            } catch {
+              showToast("复制失败，请手动选中复制", "err");
+              return false;
+            }
+          }
+
+          const targetSid = getActiveSessionId();
+          const input = getConversationInput(targetSid);
+
+          if (mode === "quote" && input && typeof input.insertQuote === "function") {
+            try {
+              const ok = input.insertQuote(payload);
+              if (ok) {
+                try { if (typeof input.focus === "function") input.focus(); } catch { /* ignore */ }
+                showToast("已以引用块插入当前会话输入框", "ok");
+                return true;
+              }
+            } catch { /* fall through to draft */ }
+          }
+
+          if (input && typeof input.setDraft === "function") {
+            try {
+              let existing = "";
+              try {
+                existing = String((input.state && typeof input.state.getSnapshot === "function" && input.state.getSnapshot()?.draft) || "");
+              } catch { /* ignore */ }
+              const merged = existing.trim()
+                ? existing.replace(/\s+$/, "") + "\n\n" + payload + "\n"
+                : payload + "\n";
+              input.setDraft(merged);
+              try { if (typeof input.focus === "function") input.focus(); } catch { /* ignore */ }
+              showToast("已释放概括到当前会话输入框", "ok");
+              return true;
+            } catch { /* fall through to DOM */ }
+          }
+
+          // DOM Lexical paste fallback
+          try {
+            const editor = document.querySelector("[data-composer-card] [contenteditable='true'], [data-composer-seat] [contenteditable='true'], [contenteditable='true'][role='textbox']");
+            if (editor) {
+              editor.focus();
+              const dt = new DataTransfer();
+              dt.setData("text/plain", payload + "\n");
+              editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+              showToast("已注入当前会话输入框", "ok");
+              return true;
+            }
+          } catch { /* ignore */ }
+
+          // Final fallback: clipboard
+          try {
+            await navigator.clipboard.writeText(payload);
+            showToast("当前页面未检测到输入框，已自动复制到剪贴板（Ctrl+V 粘贴）", "warn");
+            return true;
+          } catch {
+            showToast("未能定位当前输入框，请切换到会话窗口后重试", "err");
+            return false;
+          }
+        }
+
+        /* ── Format structured recall text for 1 or N selected nodes ── */
+        function formatNodeRecall(node, sessionTitle) {
+          const branchTag = node.branch === "main" ? "主线" : ("支线:" + (node.branchTopic || "探索"));
+          const statusLabel = STATUS_META[node.status]?.label || node.status;
+          const lines = [
+            `【回溯引用 · Turn #${node.turn} (${branchTag} · ${statusLabel} ${node.completion}%)】${node.title}`,
+            `- 本轮原始任务：${node.userTask}`,
+            `- 已完成产出：${node.didWhat}`,
+            `- 与主线关系：${node.mainlineRelation || (node.branch === "main" ? "核心主线" : "支线辅助")}`,
+          ];
+          if (Array.isArray(node.openIssues) && node.openIssues.length > 0) {
+            lines.push(`- 待解决问题：${node.openIssues.join("；")}`);
+          }
+          if (sessionTitle) {
+            lines.push(`（来源会话：${sessionTitle}）`);
+          }
+          return lines.join("\n");
+        }
+
+        function formatBatchRecall(nodes, tree) {
+          if (nodes.length === 1) return formatNodeRecall(nodes[0], "");
+          const header = [
+            `【会话进程树 · 关键轮次原意回溯（共 ${nodes.length} 轮）】`,
+            tree && tree.mainlineGoal ? `项目主线目标：${tree.mainlineGoal}` : "",
+            "",
+          ].filter(Boolean);
+          for (const n of nodes) {
+            header.push(formatNodeRecall(n, ""));
+            header.push("");
+          }
+          header.push("请结合以上原始任务与未决事项继续推进，勿偏离原意。");
+          return header.join("\n");
+        }
+
+        /* ── Visual Metadata ── */
+        const STATUS_META = {
+          done: { label: "已完成", color: "#10b981", bg: "rgba(16,185,129,0.14)" },
+          partial: { label: "推进中", color: "#3b82f6", bg: "rgba(59,130,246,0.14)" },
+          blocked: { label: "阻塞/报错", color: "#ef4444", bg: "rgba(239,68,68,0.14)" },
+          aborted: { label: "已中断", color: "#f59e0b", bg: "rgba(245,158,11,0.14)" },
+          exploring: { label: "支线探索", color: "#8b5cf6", bg: "rgba(139,92,246,0.14)" },
+        };
+
+        function formatTokens(n) {
+          const num = Number(n || 0);
+          if (num >= 1000000) return (num / 1000000).toFixed(1) + "M";
+          if (num >= 1000) return (num / 1000).toFixed(1) + "k";
+          return String(num);
+        }
+
+        function formatTime(ms) {
+          if (!ms) return "";
+          try {
+            const d = new Date(ms);
+            const pad = (x) => String(x).padStart(2, "0");
+            return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+          } catch { return ""; }
+        }
+
+        /* ── Deterministic 2D Workflow Tree Layout (Main Spine + Compaction Gates + Side Lanes) ── */
+        const CARD_W = 236;
+        const CARD_H = 122;
+        const COMPACT_W = 166;
+        const COMPACT_H = 92;
+        const GAP_X = 48;
+        const LANE_H = 158;
+        const PAD_X = 36;
+        const PAD_Y = 34;
+
+        function computeWorkflowLayout(nodes, compactions, showPrunes) {
+          const items = []; // { kind: 'node' | 'compaction', id, x, y, w, h, lane, data }
+          const edges = []; // { id, fromX, fromY, toX, toY, kind: 'main' | 'side' | 'compact' }
+
+          const visibleCompactions = (compactions || []).filter((c) => showPrunes || c.kind === "summary");
+          const compactionsAfterTurn = new Map();
+          for (const c of visibleCompactions) {
+            const k = Number(c.afterTurn || 0);
+            if (!compactionsAfterTurn.has(k)) compactionsAfterTurn.set(k, []);
+            compactionsAfterTurn.get(k).push(c);
+          }
+
+          const nodePos = new Map(); // turn -> { x, y, w, h, lane }
+          // Track rightmost occupied x per side lane to prevent any overlap
+          const laneRightX = [PAD_X]; // lane 0 = main spine
+
+          let prevMainItem = null;
+          let cursorX = PAD_X;
+
+          // Attach any compactions that occurred before turn 1
+          const preComps = compactionsAfterTurn.get(0) || [];
+          for (const c of preComps) {
+            const cx = cursorX;
+            const cy = PAD_Y + Math.round((CARD_H - COMPACT_H) / 2);
+            const item = { kind: "compaction", id: "c:" + c.compactionId, x: cx, y: cy, w: COMPACT_W, h: COMPACT_H, lane: 0, data: c };
+            items.push(item);
+            cursorX = cx + COMPACT_W + GAP_X;
+            laneRightX[0] = cursorX;
+            prevMainItem = item;
+          }
+
+          for (const n of (nodes || [])) {
+            const isMain = n.branch === "main";
+            if (isMain) {
+              const x = Math.max(cursorX, laneRightX[0]);
+              const y = PAD_Y;
+              const item = { kind: "node", id: "t:" + n.turn, x, y, w: CARD_W, h: CARD_H, lane: 0, data: n };
+              items.push(item);
+              nodePos.set(n.turn, item);
+
+              if (prevMainItem) {
+                edges.push({
+                  id: `e:${prevMainItem.id}->${item.id}`,
+                  fromX: prevMainItem.x + prevMainItem.w,
+                  fromY: prevMainItem.y + prevMainItem.h / 2,
+                  toX: item.x,
+                  toY: item.y + item.h / 2,
+                  kind: prevMainItem.kind === "compaction" ? "compact" : "main",
+                });
+              }
+
+              cursorX = x + CARD_W + GAP_X;
+              laneRightX[0] = cursorX;
+              prevMainItem = item;
+            } else {
+              // Side branch: anchor near its parentTurn on the lowest available side lane >= 1
+              const parentItem = (n.parentTurn !== null && nodePos.get(n.parentTurn)) || prevMainItem;
+              const idealX = parentItem
+                ? (parentItem.lane === 0 ? parentItem.x + 28 : parentItem.x + parentItem.w + GAP_X)
+                : cursorX;
+
+              // Prefer continuing same lane if parent is already a side node and space is free
+              let chosenLane = 1;
+              if (parentItem && parentItem.lane >= 1) {
+                const pLane = parentItem.lane;
+                if ((laneRightX[pLane] || PAD_X) <= idealX + 4) {
+                  chosenLane = pLane;
+                } else {
+                  chosenLane = pLane + 1;
+                }
+              } else {
+                // Find first lane >= 1 that does not collide at idealX
+                while (chosenLane < laneRightX.length && (laneRightX[chosenLane] || PAD_X) > idealX - 8) {
+                  chosenLane += 1;
+                }
+              }
+
+              const x = Math.max(idealX, laneRightX[chosenLane] || PAD_X);
+              const y = PAD_Y + chosenLane * LANE_H;
+              const item = { kind: "node", id: "t:" + n.turn, x, y, w: CARD_W, h: CARD_H, lane: chosenLane, data: n };
+              items.push(item);
+              nodePos.set(n.turn, item);
+              laneRightX[chosenLane] = x + CARD_W + GAP_X;
+              // Gently advance cursorX if side chains stretch far past main spine? Keep main spine compact!
+
+              if (parentItem) {
+                const fromBottom = parentItem.lane < chosenLane;
+                edges.push({
+                  id: `e:${parentItem.id}->${item.id}`,
+                  fromX: fromBottom ? parentItem.x + parentItem.w * 0.45 : parentItem.x + parentItem.w,
+                  fromY: fromBottom ? parentItem.y + parentItem.h : parentItem.y + parentItem.h / 2,
+                  toX: item.x,
+                  toY: item.y + item.h / 2,
+                  kind: "side",
+                  fromBottom,
+                });
+              }
+            }
+
+            // Place any compaction markers immediately after this turn on the main spine
+            const comps = compactionsAfterTurn.get(n.turn) || [];
+            for (const c of comps) {
+              const cx = Math.max(cursorX, laneRightX[0]);
+              const cy = PAD_Y + Math.round((CARD_H - COMPACT_H) / 2);
+              const cItem = { kind: "compaction", id: "c:" + c.compactionId, x: cx, y: cy, w: COMPACT_W, h: COMPACT_H, lane: 0, data: c };
+              items.push(cItem);
+              if (prevMainItem) {
+                edges.push({
+                  id: `e:${prevMainItem.id}->${cItem.id}`,
+                  fromX: prevMainItem.x + prevMainItem.w,
+                  fromY: prevMainItem.y + prevMainItem.h / 2,
+                  toX: cItem.x,
+                  toY: cItem.y + cItem.h / 2,
+                  kind: "compact",
+                });
+              }
+              cursorX = cx + COMPACT_W + GAP_X;
+              laneRightX[0] = cursorX;
+              prevMainItem = cItem;
+            }
+          }
+
+          let maxX = 640;
+          let maxY = 260;
+          for (const it of items) {
+            if (it.x + it.w + PAD_X > maxX) maxX = it.x + it.w + PAD_X;
+            if (it.y + it.h + PAD_Y > maxY) maxY = it.y + it.h + PAD_Y;
+          }
+
+          return {
+            items,
+            edges,
+            width: maxX,
+            height: maxY,
+            laneCount: Math.max(1, laneRightX.length),
+          };
+        }
+
+        function bezierPath(e) {
+          if (e.fromBottom) {
+            const dy = Math.max(24, (e.toY - e.fromY) * 0.55);
+            return `M ${e.fromX} ${e.fromY} C ${e.fromX} ${e.fromY + dy}, ${e.toX - 36} ${e.toY}, ${e.toX} ${e.toY}`;
+          }
+          const dx = Math.max(22, (e.toX - e.fromX) * 0.5);
+          return `M ${e.fromX} ${e.fromY} C ${e.fromX + dx} ${e.fromY}, ${e.toX - dx} ${e.toY}, ${e.toX} ${e.toY}`;
+        }
+
+        /* ── Client-Side Content-Aware Main/Side Fallback Classifier ──
+           Ensures instant main/side separation even before DSH Host restarts
+           when an older Host returned all heuristic nodes as main (sideTurns === 0). */
+        const CL_STOP = new Set([
+          "一下", "一个", "这个", "那个", "什么", "怎么", "可以", "帮我", "需要", "已经", "现在",
+          "但是", "如果", "因为", "所以", "然后", "或者", "以及", "关于", "进行", "使用", "问题",
+          "调用", "工具", "文件", "内容", "继续", "项目", "当前", "完成", "开始", "处理", "结果",
+          "本地", "我们", "你的", "我的", "根据", "包括", "相关", "所有", "部分", "直接", "目前",
+          "run_code", "read_file", "write_file", "edit_file", "bash", "pwsh", "tool", "file",
+        ]);
+        const CL_SIDE_RULES = [
+          { topic: "临时问答", penalty: 36, re: /^(顺便|另外|插一句|问一下|先问个|题外话|岔开|临时|顺带|by the way|btw|quick question|aside)/i },
+          { topic: "进度审计", penalty: 24, re: /(状态总?报告|盘点|回顾每轮|读取每轮|梳理.*进度|总结.*轨迹|检查一下.*漏了|查漏补缺|复盘|审计|status report|recap)/i },
+          { topic: "环境配置", penalty: 26, re: /(代理|proxy|环境变量|端口|安装插件|插件|pip|npm|pnpm|brew|conda|docker|cuda|显存|cookie|登录|账号|订阅|token.*耗|config)/i },
+          { topic: "资料检索", penalty: 22, re: /(帮我找|搜一下|查一下|网上找|参考图|参考视频|参考资料|下载.*资料|找.*素材|素材清单|官方文档|search for|look up)/i },
+          { topic: "方案探讨", penalty: 18, re: /(我想了一下|有个想法|探讨|对比一下|哪种方案|你觉得.*好不好|可行吗|要不要试试|分工|compare|trade-?off|brainstorm)/i },
+          { topic: "排错调试", penalty: 16, re: /(为什么.*打不开|怎么.*报错|黑屏|白屏|卡死了|连不上|超时|timeout|403|404|502|503|exception|traceback)/i },
+        ];
+        const CL_TOPIC_DETECT = [
+          { topic: "进度审计", re: /(状态总?报告|盘点|回顾每轮|读取每轮|梳理.*进度|总结.*轨迹|复盘|审计|status|recap)/i },
+          { topic: "环境配置", re: /(代理|proxy|环境变量|端口|安装插件|插件|docker|brew|npm|pnpm|pip|cookie|账号|订阅|env)/i },
+          { topic: "资料检索", re: /(帮我找|搜一下|查一下|参考图|参考视频|参考资料|素材|检索|文档|docs|research)/i },
+          { topic: "方案探讨", re: /(我想了一下|有个想法|探讨|对比一下|哪种方案|你觉得|可行吗|分工|architecture|design)/i },
+          { topic: "排错调试", re: /(报错|失败|打不开|黑屏|白屏|卡死|连不上|超时|timeout|bug|debug|error|403|404|502|503)/i },
+          { topic: "视觉与建模", re: /(地图|场景|建筑|三维|3d|模型|blender|贴图|材质|渲染|ui|样式|布局|动画)/i },
+          { topic: "内容与创作", re: /(文案|生图|提示词|prompt|分镜|画风|视频|音频|音乐|写作|大纲|章节)/i },
+          { topic: "代码与测试", re: /(脚本|函数|接口|api|组件|前端|后端|数据库|测试|unit test|github|仓库|ci)/i },
+        ];
+        const CL_MAIN_RE = /(继续本项目|继续推进|继续修复|继续完善|继续处理|按计划|主线|重置|重构|实现|编写|修改|修复.*(?:bug|测试|问题|失败)|生成.*场景|构建|渲染|部署|验收|单元测试|合并|提交)/i;
+
+        function clTokenize(text) {
+          const tf = new Map();
+          const low = String(text || "").toLowerCase();
+          for (const w of (low.match(/[a-z][a-z0-9_.-]{2,}/g) || [])) {
+            if (!CL_STOP.has(w)) tf.set(w, (tf.get(w) || 0) + 1);
+          }
+          for (const run of (low.match(/[\u4e00-\u9fff]{2,}/g) || [])) {
+            if (run.length <= 4) {
+              if (!CL_STOP.has(run)) tf.set(run, (tf.get(run) || 0) + 1);
+            } else {
+              for (let i = 0; i <= run.length - 2; i += 1) {
+                const bi = run.slice(i, i + 2);
+                if (!CL_STOP.has(bi)) tf.set(bi, (tf.get(bi) || 0) + 1);
+              }
+            }
+          }
+          return tf;
+        }
+        function clCosine(a, b) {
+          if (!a || !b || !a.size || !b.size) return 0;
+          let dot = 0, na = 0, nb = 0;
+          for (const [k, va] of a) { na += va * va; const vb = b.get(k); if (vb) dot += va * vb; }
+          for (const vb of b.values()) nb += vb * vb;
+          return (na && nb) ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+        }
+        function reclassifyHeuristicTreeIfNeeded(rawTree) {
+          if (!rawTree || !Array.isArray(rawTree.nodes)) return rawTree;
+          const nodes = rawTree.nodes;
+          const N = nodes.length;
+          if (N < 6) return rawTree;
+          const hasLlm = nodes.some((n) => n.source === "llm" || n.manualEdit);
+          const existingSide = nodes.filter((n) => n.branch === "side").length;
+          if (hasLlm || existingSide > 0) return rawTree;
+
+          const tfs = nodes.map((n) => clTokenize(`${n.userTask || n.title || ""}\n${n.userTask || ""}\n${String(n.didWhat || "").slice(0, 180)}`));
+          const df = new Map();
+          for (const tf of tfs) for (const k of tf.keys()) df.set(k, (df.get(k) || 0) + 1);
+          const idf = new Map();
+          for (const [k, c] of df) idf.set(k, (N >= 12 && c / N > 0.6) ? 0.15 : (Math.log((N + 1) / (c + 0.5)) + 0.5));
+          const toVec = (tf) => {
+            const v = new Map();
+            for (const [k, f] of tf) { const w = (1 + Math.log(f)) * (idf.get(k) ?? 1.2); if (w > 0.05) v.set(k, w); }
+            return v;
+          };
+          const vecs = tfs.map(toVec);
+          const centroid = new Map();
+          const addC = (v, wt) => { for (const [k, val] of v) centroid.set(k, (centroid.get(k) || 0) + val * wt); };
+          if (rawTree.lockMainline && rawTree.mainlineGoal) addC(toVec(clTokenize(rawTree.mainlineGoal)), 4.0);
+
+          const sideHits = nodes.map((n) => {
+            const p = String(n.userTask || n.title || "").trim();
+            for (const r of CL_SIDE_RULES) if (r.re.test(p)) return r;
+            return null;
+          });
+          for (let i = 0; i < N; i += 1) {
+            const p = String(nodes[i].userTask || nodes[i].title || "");
+            const w = (i === 0 ? 1.8 : 1.0) * (sideHits[i] ? 0.15 : 1.0) * (CL_MAIN_RE.test(p) ? 1.5 : 1.0);
+            addC(vecs[i], w);
+          }
+          if (centroid.size > 80) {
+            const top = Array.from(centroid.entries()).sort((a, b) => b[1] - a[1]).slice(0, 80);
+            centroid.clear();
+            for (const [k, v] of top) centroid.set(k, v);
+          }
+
+          const rawScores = nodes.map((n, i) => {
+            const p = String(n.userTask || n.title || "");
+            const sim = clCosine(vecs[i], centroid);
+            const sh = sideHits[i];
+            const isM = CL_MAIN_RE.test(p);
+            let sc = sim * 100 + (isM && !sh ? 14 : 0) - (sh ? sh.penalty : 0);
+            if (i > 0 && !sh && clCosine(vecs[i], vecs[i - 1]) > 0.25) sc += 8;
+            if (i === 0) sc = Math.max(sc, 88);
+            return { sc, sim, sh, isM };
+          });
+          const sorted = rawScores.map((x) => x.sc).sort((a, b) => a - b);
+          const p15 = sorted[Math.floor(sorted.length * 0.15)] ?? 0;
+          const p85 = sorted[Math.floor(sorted.length * 0.85)] ?? 60;
+          const span = Math.max(12, p85 - p15);
+
+          let lastMain = null, lastSide = null, lastSideVec = null, lastSideTopic = "";
+          const nextNodes = nodes.map((n, i) => {
+            const r = rawScores[i];
+            let rel = i === 0 ? 96 : Math.round(36 + ((r.sc - p15) / span) * 56);
+            if (i > 0 && r.sh) rel = Math.max(22, Math.min(48, Math.round(48 - r.sh.penalty * 0.45 + r.sim * 18)));
+            if (i > 0 && r.isM && !r.sh) rel = Math.max(rel, 70);
+            rel = Math.max(20, Math.min(98, rel));
+            const branch = (i === 0 || (rel >= 52 && !(r.sh && r.sh.penalty >= 18))) ? "main" : "side";
+
+            let parentTurn = null;
+            let branchTopic = "主线推进";
+            if (branch === "main") {
+              parentTurn = lastMain;
+              lastMain = n.turn;
+              lastSide = null;
+              lastSideVec = null;
+              lastSideTopic = "";
+            } else {
+              const p = `${n.userTask || ""} ${n.title || ""}`;
+              let topic = r.sh ? r.sh.topic : "";
+              if (!topic) {
+                for (const d of CL_TOPIC_DETECT) { if (d.re.test(p)) { topic = d.topic; break; } }
+              }
+              if (!topic) topic = "支线探索";
+              const cont = lastSide !== null && lastSideVec && (clCosine(vecs[i], lastSideVec) >= 0.22 || topic === lastSideTopic);
+              parentTurn = cont ? lastSide : lastMain;
+              branchTopic = cont ? (lastSideTopic || topic) : topic;
+              lastSide = n.turn;
+              lastSideVec = vecs[i];
+              lastSideTopic = branchTopic;
+            }
+            return Object.assign({}, n, {
+              branch,
+              relevance: rel,
+              parentTurn,
+              branchTopic,
+              mainlineRelation: branch === "main"
+                ? (i === 0 ? "确立本会话起始目标与主线基准" : `内容直接推进项目核心主线（主题相关性 ${rel}%）`)
+                : `偏离主线归入「${branchTopic}」支线（主线相关性 ${rel}%）`,
+            });
+          });
+
+          const mainTurns = nextNodes.filter((n) => n.branch === "main").length;
+          const sideTurns = nextNodes.length - mainTurns;
+          return Object.assign({}, rawTree, {
+            nodes: nextNodes,
+            stats: Object.assign({}, rawTree.stats || {}, { mainTurns, sideTurns }),
+          });
+        }
+
+        /* ── Scoped Native-Aligned CSS ── */
+        const CSS_ID = "dsh-intent-tree-style";
+        const CSS = `
+.dit-pill {
+  position: fixed;
+  z-index: 10035;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2, rgba(24,26,32,0.92));
+  color: var(--dsw-alias-label-primary, #e6e8ee);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.28));
+  box-shadow: 0 4px 16px rgba(0,0,0,0.28);
+  backdrop-filter: blur(10px);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: grab;
+  user-select: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  font-variant-numeric: tabular-nums;
+}
+.dit-pill:active { cursor: grabbing; }
+.dit-pill:hover {
+  border-color: #4d7cff;
+  box-shadow: 0 6px 20px rgba(77,107,254,0.28);
+}
+.dit-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  flex-shrink: 0;
+}
+.dit-pill-dot.busy {
+  background: #f59e0b;
+  animation: ditPulse 1.1s infinite ease-in-out;
+}
+@keyframes ditPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.dit-shell {
+  position: fixed;
+  z-index: 10038;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-layer-1, #14161c);
+  color: var(--dsw-alias-label-primary, #e6e8ee);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.32));
+  box-shadow: 0 12px 42px rgba(0,0,0,0.42);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dit-shell * {
+  -webkit-app-region: no-drag;
+}
+.dit-shell {
+  --dit-safe-top: ${SAFE_TOP_PX}px;
+  --dit-accent-text: #8bb0ff;
+  --dit-side-text: #c4b5fd;
+  --dit-warn-text: #fbbf24;
+  --dit-warn-sub: #fde68a;
+  --dit-danger-text: #fca5a5;
+  --dit-ok-text: #34d399;
+}
+.dit-shell[data-dit-theme="light"], .dit-embedded[data-dit-theme="light"] {
+  --dit-accent-text: #1d4ed8;
+  --dit-side-text: #6d28d9;
+  --dit-warn-text: #b45309;
+  --dit-warn-sub: #92400e;
+  --dit-danger-text: #b91c1c;
+  --dit-ok-text: #047857;
+}
+.dit-shell[data-dit-theme="light"] .dit-btn.active,
+.dit-embedded[data-dit-theme="light"] .dit-btn.active {
+  color: #1d4ed8;
+  background: rgba(59,108,255,0.12);
+}
+.dit-shell[data-dit-theme="light"] .dit-mini-quote,
+.dit-embedded[data-dit-theme="light"] .dit-mini-quote {
+  color: #1d4ed8;
+  background: rgba(59,108,255,0.1);
+}
+.dit-shell[data-dit-theme="light"] .dit-box,
+.dit-embedded[data-dit-theme="light"] .dit-box {
+  background: rgba(15,23,42,0.035);
+}
+.dit-shell.mode-dock {
+  top: var(--dit-safe-top, 44px);
+  left: 12px;
+  right: 12px;
+  border-radius: 12px;
+}
+.dit-shell.mode-float {
+  border-radius: 12px;
+}
+.dit-shell.mode-wide {
+  top: calc(var(--dit-safe-top, 44px) + 2px);
+  left: 3vw;
+  width: 94vw;
+  height: calc(95vh - var(--dit-safe-top, 44px) - 8px);
+  border-radius: 14px;
+}
+.dit-embedded {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-layer-1, #14161c);
+  color: var(--dsw-alias-label-primary, #e6e8ee);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.dit-topbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  background: var(--dsw-alias-bg-layer-2, #1b1e27);
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.dit-topbar.draggable { cursor: grab; user-select: none; }
+.dit-topbar.draggable:active { cursor: grabbing; }
+.dit-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsw-alias-label-secondary, #8d97ab);
+  font-size: 13px;
+  letter-spacing: -1px;
+  padding: 0 2px;
+  cursor: grab;
+  user-select: none;
+}
+.dit-opacity-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.2));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.03));
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #9aa4b8);
+  white-space: nowrap;
+}
+.dit-opacity-slider {
+  width: 58px;
+  height: 14px;
+  accent-color: #3b6cff;
+  cursor: pointer;
+  margin: 0;
+}
+
+.dit-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-primary, #eef2ff);
+  white-space: nowrap;
+}
+.dit-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--dsw-alias-border-l2, rgba(148,163,184,0.22));
+  flex-shrink: 0;
+}
+.dit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.24));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
+  color: var(--dsw-alias-label-primary, #dde2ee);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.dit-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-hover, rgba(148,163,184,0.16));
+  border-color: var(--dsw-alias-border-l3, rgba(148,163,184,0.42));
+}
+.dit-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.dit-btn.active {
+  background: rgba(59,108,255,0.22);
+  border-color: rgba(96,144,255,0.68);
+  color: #8bb0ff;
+  font-weight: 600;
+}
+.dit-btn.primary {
+  background: #3b6cff;
+  border-color: #4f7cff;
+  color: #ffffff;
+  font-weight: 600;
+}
+.dit-btn.primary:hover:not(:disabled) {
+  background: #4d7bff;
+  border-color: #6b93ff;
+}
+.dit-btn.warn {
+  background: rgba(245,158,11,0.18);
+  border-color: rgba(245,158,11,0.5);
+  color: #fbbf24;
+}
+.dit-btn.danger {
+  background: rgba(239,68,68,0.16);
+  border-color: rgba(239,68,68,0.46);
+  color: #f87171;
+}
+
+.dit-select, .dit-input {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.24));
+  background: var(--dsw-alias-bg-layer-1, rgba(15,17,23,0.9));
+  color: var(--dsw-alias-label-primary, #e6e8ee);
+  font-size: 11.5px;
+  outline: none;
+}
+.dit-select:focus, .dit-input:focus {
+  border-color: var(--dsw-alias-brand-primary, #4d6bfe);
+}
+
+.dit-subbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: var(--dsw-alias-bg-layer-1, #151820);
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.12));
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.dit-goal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 440px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(77,107,254,0.1);
+  border: 1px solid rgba(77,107,254,0.26);
+  color: var(--dsw-alias-label-primary, #dce4ff);
+  font-size: 11.5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dit-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2, rgba(148,163,184,0.1));
+  color: var(--dsw-alias-label-secondary, #9aa4b8);
+  font-size: 11px;
+}
+
+.dit-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.dit-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  background-image: radial-gradient(var(--dsw-alias-border-l1, rgba(148,163,184,0.16)) 1px, transparent 1px);
+  background-size: 18px 18px;
+  cursor: grab;
+  user-select: none;
+}
+.dit-canvas-wrap.panning { cursor: grabbing; }
+
+.dit-canvas-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.dit-lane-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  border-bottom: 1px dashed var(--dsw-alias-border-l1, rgba(148,163,184,0.12));
+}
+.dit-lane-tag {
+  position: sticky;
+  left: 8px;
+  display: inline-block;
+  margin: 4px 0 0 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  opacity: 0.65;
+  background: var(--dsw-alias-bg-layer-2, rgba(20,24,33,0.75));
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+}
+
+.dit-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 9px 7px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2, #1c202b);
+  border: 1.5px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.22));
+  box-shadow: 0 3px 10px rgba(0,0,0,0.16);
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.dit-node:hover {
+  border-color: var(--dsw-alias-brand-primary, #4d6bfe);
+  box-shadow: 0 6px 18px rgba(77,107,254,0.18);
+}
+.dit-node.main { border-left: 3.5px solid #4d6bfe; }
+.dit-node.side { border-left: 3.5px solid #8b5cf6; border-style: dashed; border-left-style: solid; }
+.dit-node.active {
+  border-color: #4d6bfe;
+  box-shadow: 0 0 0 2px rgba(77,107,254,0.3), 0 8px 20px rgba(0,0,0,0.24);
+}
+.dit-node.checked {
+  background: rgba(77,107,254,0.12);
+  border-color: rgba(77,107,254,0.65);
+}
+.dit-node.dimmed { opacity: 0.28; }
+
+.dit-node-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+.dit-turn-tag {
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--dsw-alias-label-primary, #e2e8f0);
+}
+.dit-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.dit-node-title {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary, #f1f5f9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 3px;
+}
+.dit-node-brief {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--dsw-alias-label-secondary, #9aa4b8);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1;
+}
+.dit-node-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.12));
+}
+.dit-mini-quote {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(96,144,255,0.45);
+  background: rgba(59,108,255,0.16);
+  color: #8bb0ff;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dit-mini-quote:hover {
+  background: rgba(77,107,254,0.28);
+}
+
+.dit-compact-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 7px 9px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(245,158,11,0.16), rgba(239,68,68,0.1));
+  border: 1.5px solid rgba(245,158,11,0.58);
+  box-shadow: 0 4px 14px rgba(245,158,11,0.16);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.dit-compact-card:hover, .dit-compact-card.active {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245,158,11,0.32), 0 6px 18px rgba(245,158,11,0.24);
+}
+
+.dit-drawer {
+  width: 348px;
+  max-width: 44%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-layer-2, #1a1d26);
+  border-left: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.2));
+  overflow: hidden;
+}
+.dit-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.14));
+  font-weight: 600;
+}
+.dit-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dit-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dsw-alias-label-secondary, #8d97ab);
+}
+.dit-box {
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-layer-1, rgba(0,0,0,0.22));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.14));
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+}
+.dit-issue-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(245,158,11,0.09);
+  border: 1px solid rgba(245,158,11,0.25);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.dit-lost-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(239,68,68,0.09);
+  border: 1px solid rgba(239,68,68,0.28);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.dit-drawer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 11px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.14));
+  background: var(--dsw-alias-bg-layer-2, #1a1d26);
+}
+
+.dit-batch-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2, rgba(20,24,33,0.96));
+  border: 1px solid rgba(77,107,254,0.5);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.34);
+  backdrop-filter: blur(8px);
+}
+.dit-canvas-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(24,27,36,0.9));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.22));
+  backdrop-filter: blur(6px);
+}
+
+.dit-resize-bottom {
+  height: 6px;
+  cursor: ns-resize;
+  background: transparent;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dit-resize-bottom::after {
+  content: "";
+  width: 42px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l2, rgba(148,163,184,0.35));
+}
+.dit-resize-bottom:hover::after {
+  background: var(--dsw-alias-brand-primary, #4d6bfe);
+}
+.dit-resize-corner {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  z-index: 30;
+  opacity: 0.55;
+}
+.dit-resize-corner::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--dsw-alias-label-secondary, #94a3b8);
+  border-bottom: 2px solid var(--dsw-alias-label-secondary, #94a3b8);
+}
+
+.dit-list-wrap {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dit-list-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, #1c202b);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  cursor: pointer;
+}
+.dit-list-row:hover { border-color: rgba(77,107,254,0.5); }
+.dit-list-row.active { border-color: #4d6bfe; background: rgba(77,107,254,0.1); }
+.dit-list-row.side { margin-left: 24px; border-left: 3px solid #8b5cf6; }
+.dit-list-row.main { border-left: 3px solid #4d6bfe; }
+
+.dit-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 10020;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  background: rgba(16,185,129,0.94);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+  pointer-events: none;
+}
+.dit-toast.err { background: rgba(239,68,68,0.94); }
+.dit-toast.warn { background: rgba(245,158,11,0.94); }
+
+.dit-input-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #9aa4b8);
+  font-size: 12px;
+  cursor: pointer;
+}
+.dit-input-trigger:hover {
+  background: var(--dsw-alias-bg-hover, rgba(148,163,184,0.14));
+  color: var(--dsw-alias-label-primary, #eef2ff);
+}
+.dit-input-trigger.on {
+  color: #8bb0ff;
+  background: rgba(59,108,255,0.18);
+}
+`;
+
+        function useInjectCss() {
+          useEffect(() => {
+            if (typeof document === "undefined") return;
+            let style = document.getElementById(CSS_ID);
+            if (!style) {
+              style = document.createElement("style");
+              style.id = CSS_ID;
+              document.head.appendChild(style);
+            }
+            style.textContent = CSS;
+          }, []);
+        }
+
+        /* ── Main Interactive Workspace (used in BOTH Overlay & Conversation Tab) ── */
+        function SessionTreeWorkspace({ embedded, propSessionId, onDragStart }) {
+          useInjectCss();
+          const ov = useOverlayState();
+
+          const [activeSid, setActiveSid] = useState(() => propSessionId || getActiveSessionId());
+          const [viewSid, setViewSid] = useState(() => propSessionId || getActiveSessionId());
+          const [pinnedExternal, setPinnedExternal] = useState(false);
+
+          const [sessions, setSessions] = useState([]);
+          const [health, setHealth] = useState(null);
+          const [tree, setTree] = useState(null);
+          const [loading, setLoading] = useState(false);
+          const [error, setError] = useState("");
+
+          const [selectedItem, setSelectedItem] = useState(null); // { kind: 'node', turn } | { kind: 'compaction', compactionId }
+          const [checkedTurns, setCheckedTurns] = useState({});
+          const [filter, setFilter] = useState("all"); // all | main | side | open | compact
+          const [search, setSearch] = useState("");
+          const [viewMode, setViewMode] = useState("graph"); // graph | list
+          const [showPrunes, setShowPrunes] = useState(false);
+
+          const [editingGoal, setEditingGoal] = useState(false);
+          const [goalDraft, setGoalDraft] = useState("");
+
+          const [selectedModelKey, setSelectedModelKey] = useState("");
+          const [autoAnalyze, setAutoAnalyze] = useState(false);
+          const [analysisStatus, setAnalysisStatus] = useState({ running: false, phase: "idle", done: 0, total: 0 });
+
+          // Canvas pan & zoom
+          const canvasRef = useRef(null);
+          const [pan, setPan] = useState({ x: 20, y: 14 });
+          const [zoom, setZoom] = useState(0.92);
+          const [panning, setPanning] = useState(false);
+          const panStartRef = useRef(null);
+
+          // Follow current DSH session automatically unless user manually chose another session
+          useEffect(() => {
+            if (propSessionId) {
+              setActiveSid(propSessionId);
+              if (!pinnedExternal) setViewSid(propSessionId);
+              return;
+            }
+            const sync = () => {
+              const cur = getActiveSessionId();
+              if (cur) {
+                setActiveSid(cur);
+                if (!pinnedExternal) setViewSid((prev) => (prev === cur ? prev : cur));
+              }
+            };
+            sync();
+            const iv = setInterval(sync, 900);
+            return () => clearInterval(iv);
+          }, [propSessionId, pinnedExternal]);
+
+          // Load health (models + settings) & sessions list
+          const refreshMeta = useCallback(async () => {
+            try {
+              const [hData, sData] = await Promise.all([
+                apiJson("/health"),
+                apiJson("/sessions?limit=80"),
+              ]);
+              setHealth(hData);
+              if (hData?.settings) {
+                setAutoAnalyze(Boolean(hData.settings.autoAnalyze));
+                setShowPrunes(Boolean(hData.settings.showPruneMarkers));
+                if (hData.settings.provider && hData.settings.model) {
+                  setSelectedModelKey(hData.settings.provider + "::" + hData.settings.model);
+                }
+              }
+              const apiList = Array.isArray(sData?.sessions) ? sData.sessions : [];
+              const merged = mergeSessionLists(apiList, getActiveSessionId());
+              setSessions(merged);
+              if (!viewSid && merged.length > 0) {
+                setViewSid(merged[0].sessionId);
+              }
+            } catch (e) {
+              // Even if API fails temporarily, populate from client session list
+              const fallback = mergeSessionLists([], getActiveSessionId());
+              if (fallback.length > 0) setSessions(fallback);
+              setError(String(e?.message || e));
+            }
+          }, [viewSid]);
+
+          // Keep session titles fresh when DSH sidebar session list loads/updates asynchronously
+          useEffect(() => {
+            const iv = setInterval(() => {
+              setSessions((prev) => {
+                const next = mergeSessionLists(prev, getActiveSessionId());
+                if (next.length !== prev.length) return next;
+                for (let i = 0; i < Math.min(next.length, 20); i += 1) {
+                  if (next[i].sessionId !== prev[i].sessionId || next[i].title !== prev[i].title) return next;
+                }
+                return prev;
+              });
+            }, 2200);
+            return () => clearInterval(iv);
+          }, []);
+
+          useEffect(() => {
+            refreshMeta();
+          }, []);
+
+          // Load tree for viewSid
+          const loadTree = useCallback(async (sid, silent) => {
+            if (!sid) return;
+            if (!silent) setLoading(true);
+            setError("");
+            try {
+              const data = await apiJson("/tree?sessionId=" + encodeURIComponent(sid));
+              if (data && data.tree) {
+                setTree(reclassifyHeuristicTreeIfNeeded(data.tree));
+                if (data.tree.analysisStatus) setAnalysisStatus(data.tree.analysisStatus);
+              }
+            } catch (e) {
+              setError(String(e?.message || e));
+            } finally {
+              if (!silent) setLoading(false);
+            }
+          }, []);
+
+          useEffect(() => {
+            if (!viewSid) return;
+            setCheckedTurns({});
+            setSelectedItem(null);
+            loadTree(viewSid, false);
+          }, [viewSid, loadTree]);
+
+          // Poll progress while sidecar LLM is running
+          useEffect(() => {
+            if (!viewSid || !analysisStatus.running) return;
+            const iv = setInterval(async () => {
+              try {
+                const st = await apiJson("/analyze/status?sessionId=" + encodeURIComponent(viewSid));
+                if (st && st.status) {
+                  setAnalysisStatus(st.status);
+                  await loadTree(viewSid, true);
+                  if (!st.status.running) {
+                    if (st.status.phase === "done") showToast("旁路子代理分析完成", "ok");
+                    else if (st.status.phase === "error") showToast("分析报错：" + st.status.error, "err");
+                  }
+                }
+              } catch { /* ignore */ }
+            }, 1400);
+            return () => clearInterval(iv);
+          }, [viewSid, analysisStatus.running, loadTree]);
+
+          // Compute graph layout
+          const layout = useMemo(() => {
+            if (!tree) return { items: [], edges: [], width: 640, height: 260, laneCount: 1 };
+            return computeWorkflowLayout(tree.nodes || [], tree.compactions || [], showPrunes);
+          }, [tree, showPrunes]);
+
+          // Match predicate for search & filter
+          const queryLower = search.trim().toLowerCase();
+          const itemMatches = useCallback((it) => {
+            if (it.kind === "compaction") {
+              if (filter === "main" || filter === "side" || filter === "open") return false;
+              if (!queryLower) return true;
+              return String(it.data.summaryText || "").toLowerCase().includes(queryLower);
+            }
+            const n = it.data;
+            if (filter === "main" && n.branch !== "main") return false;
+            if (filter === "side" && n.branch !== "side") return false;
+            if (filter === "open" && (!n.openIssues || n.openIssues.length === 0) && n.status === "done") return false;
+            if (filter === "compact") return false;
+            if (!queryLower) return true;
+            const hay = `${n.turn} ${n.title} ${n.userTask} ${n.didWhat} ${n.branchTopic} ${(n.openIssues || []).join(" ")}`.toLowerCase();
+            return hay.includes(queryLower);
+          }, [filter, queryLower]);
+
+          // Keep live ref so rapid zoom/pan events always anchor around exact current viewport coords
+          const viewStateRef = useRef({ x: 20, y: 14, zoom: 0.92 });
+          viewStateRef.current = { x: pan.x, y: pan.y, zoom };
+
+          const clampPan = useCallback((x, y, z) => {
+            const box = canvasRef.current;
+            const vw = (box && box.clientWidth) || 760;
+            const vh = (box && box.clientHeight) || 280;
+            const contentW = Math.max(layout.width, 320) * z;
+            const contentH = Math.max(layout.height, 180) * z;
+            // Ensure content can never fly completely outside viewport on zoom/pan
+            const minX = Math.min(24, vw - contentW - 48);
+            const maxX = Math.max(24, vw - 140);
+            const minY = Math.min(14, vh - contentH - 36);
+            const maxY = Math.max(24, vh - 100);
+            return {
+              x: Math.max(minX, Math.min(maxX, x)),
+              y: Math.max(minY, Math.min(maxY, y)),
+            };
+          }, [layout.width, layout.height]);
+
+          // Anchor-preserving zoom: keeps the exact node under viewport center (or mouse cursor) pinned in place!
+          const zoomAt = useCallback((nextZoomRaw, anchorX, anchorY) => {
+            const cur = viewStateRef.current;
+            const nextZoom = Math.max(0.22, Math.min(1.5, Number(nextZoomRaw.toFixed(2))));
+            if (nextZoom === cur.zoom) return;
+            const box = canvasRef.current;
+            const vw = (box && box.clientWidth) || 760;
+            const vh = (box && box.clientHeight) || 280;
+            const ax = typeof anchorX === "number" ? anchorX : vw * 0.5;
+            const ay = typeof anchorY === "number" ? anchorY : vh * 0.45;
+            const worldX = (ax - cur.x) / cur.zoom;
+            const worldY = (ay - cur.y) / cur.zoom;
+            const nextPan = clampPan(ax - worldX * nextZoom, ay - worldY * nextZoom, nextZoom);
+            viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: nextZoom };
+            setZoom(nextZoom);
+            setPan(nextPan);
+          }, [clampPan]);
+
+          // Center view on rightmost/latest item
+          const focusLatest = useCallback(() => {
+            const box = canvasRef.current;
+            if (!box || layout.items.length === 0) return;
+            const z = viewStateRef.current.zoom;
+            let rightmost = layout.items[0];
+            for (const it of layout.items) {
+              if (it.x + it.w > rightmost.x + rightmost.w) rightmost = it;
+            }
+            const vw = box.clientWidth || 720;
+            const targetX = Math.min(24, vw - (rightmost.x + rightmost.w + 48) * z);
+            const nextPan = { x: targetX, y: 14 };
+            viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: z };
+            setPan(nextPan);
+          }, [layout.items]);
+
+          // Auto-jump to latest turn when first opening a long session
+          const lastAutoFocusedSidRef = useRef("");
+          useEffect(() => {
+            if (tree && tree.sessionId && tree.sessionId !== lastAutoFocusedSidRef.current && layout.items.length > 0) {
+              lastAutoFocusedSidRef.current = tree.sessionId;
+              setTimeout(() => focusLatest(), 40);
+            }
+          }, [tree, layout.items.length, focusLatest]);
+
+          // Start sidecar analysis
+          const triggerAnalyze = useCallback(async (mode, extra) => {
+            if (!viewSid) return;
+            let provider = "";
+            let model = "";
+            if (selectedModelKey && selectedModelKey.includes("::")) {
+              const parts = selectedModelKey.split("::");
+              provider = parts[0];
+              model = parts.slice(1).join("::");
+            }
+            try {
+              const resp = await apiJson("/analyze", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(Object.assign({
+                  sessionId: viewSid,
+                  mode: mode || "missing",
+                  provider,
+                  model,
+                }, extra || {})),
+              });
+              if (resp?.status) setAnalysisStatus(resp.status);
+              if (resp?.alreadyComplete) {
+                showToast("全部轮次与压缩点均已完成旁路分析", "ok");
+              } else {
+                showToast("旁路子代理已启动，不影响当前对话", "ok");
+              }
+            } catch (e) {
+              showToast("启动失败：" + String(e?.message || e), "err");
+            }
+          }, [viewSid, selectedModelKey]);
+
+          const stopAnalyze = useCallback(async () => {
+            if (!viewSid) return;
+            try {
+              const resp = await apiJson("/analyze/stop", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ sessionId: viewSid }),
+              });
+              if (resp?.status) setAnalysisStatus(resp.status);
+              showToast("已停止旁路分析", "warn");
+            } catch (e) {
+              showToast(String(e?.message || e), "err");
+            }
+          }, [viewSid]);
+
+          const saveSettings = useCallback(async (patch) => {
+            try {
+              const resp = await apiJson("/settings", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(patch),
+              });
+              if (resp?.settings) {
+                setAutoAnalyze(Boolean(resp.settings.autoAnalyze));
+                setShowPrunes(Boolean(resp.settings.showPruneMarkers));
+              }
+            } catch { /* ignore */ }
+          }, []);
+
+          const saveNodeUpdate = useCallback(async (patch) => {
+            if (!viewSid) return;
+            try {
+              const resp = await apiJson("/node/update", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(Object.assign({ sessionId: viewSid }, patch)),
+              });
+              if (resp?.tree) {
+                setTree(resp.tree);
+                showToast("已更新节点", "ok");
+              }
+            } catch (e) {
+              showToast("更新失败：" + String(e?.message || e), "err");
+            }
+          }, [viewSid]);
+
+          // Toggle node multi-select
+          const toggleCheck = (turn, e) => {
+            if (e) e.stopPropagation();
+            setCheckedTurns((prev) => {
+              const next = Object.assign({}, prev);
+              if (next[turn]) delete next[turn];
+              else next[turn] = true;
+              return next;
+            });
+          };
+
+          const checkedNodeList = useMemo(() => {
+            if (!tree) return [];
+            return (tree.nodes || []).filter((n) => checkedTurns[n.turn]);
+          }, [tree, checkedTurns]);
+
+          // Active detail object
+          const activeDetail = useMemo(() => {
+            if (!tree || !selectedItem) return null;
+            if (selectedItem.kind === "node") {
+              const node = (tree.nodes || []).find((n) => n.turn === selectedItem.turn);
+              return node ? { kind: "node", data: node } : null;
+            }
+            if (selectedItem.kind === "compaction") {
+              const comp = (tree.compactions || []).find((c) => c.compactionId === selectedItem.compactionId);
+              return comp ? { kind: "compaction", data: comp } : null;
+            }
+            return null;
+          }, [tree, selectedItem]);
+
+          // Canvas pan handlers
+          const onCanvasMouseDown = (e) => {
+            if (e.button !== 0) return;
+            if (e.target && e.target.closest && e.target.closest(".dit-node, .dit-compact-card, button, input, select")) return;
+            setPanning(true);
+            panStartRef.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
+          };
+
+          useEffect(() => {
+            if (!panning) return;
+            const onMove = (e) => {
+              if (!panStartRef.current) return;
+              setPan({
+                x: panStartRef.current.px + (e.clientX - panStartRef.current.mx),
+                y: panStartRef.current.py + (e.clientY - panStartRef.current.my),
+              });
+            };
+            const onUp = () => setPanning(false);
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+            return () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+            };
+          }, [panning]);
+
+          const onCanvasWheel = (e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              const box = canvasRef.current;
+              const rect = box ? box.getBoundingClientRect() : null;
+              const ax = rect ? e.clientX - rect.left : undefined;
+              const ay = rect ? e.clientY - rect.top : undefined;
+              const factor = e.deltaY > 0 ? 0.9 : 1.11;
+              zoomAt(viewStateRef.current.zoom * factor, ax, ay);
+            } else {
+              const deltaX = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? 0 : e.deltaY * 0.8);
+              const deltaY = e.shiftKey ? e.deltaY * 0.8 : 0;
+              setPan((p) => clampPan(p.x - deltaX, p.y - deltaY, viewStateRef.current.zoom));
+            }
+          };
+
+          const stats = tree?.stats || {};
+          const models = Array.isArray(health?.models) ? health.models : [];
+
+          /* ── Render Top Bar ── */
+          const topBar = h("div", {
+            className: "dit-topbar" + (!embedded ? " draggable" : ""),
+            title: !embedded ? "按住顶部空白处拖拽可自由移动窗口位置" : undefined,
+            onMouseDown: !embedded ? onDragStart : undefined,
+          },
+            !embedded ? h("span", { className: "dit-grip", title: "拖动移动窗口" }, "⋮⋮") : null,
+            h("span", { className: "dit-brand" },
+              h("span", { className: "dit-pill-dot" + (analysisStatus.running ? " busy" : "") }),
+              "原意进程树"
+            ),
+            // Session switcher (shows exact DSH sidebar session titles; allows cross-session quoting)
+            h("select", {
+              className: "dit-select",
+              style: { maxWidth: 240 },
+              value: viewSid || "",
+              title: "切换要查看的会话（可跨会话引用节点释放到当前窗口）",
+              onChange: (e) => {
+                const next = e.target.value;
+                setViewSid(next);
+                setPinnedExternal(next !== activeSid);
+              },
+            },
+              sessions.length === 0 && viewSid
+                ? h("option", { value: viewSid },
+                    (readClientSessionCatalog().byId.get(viewSid)?.title) || tree?.title || viewSid
+                  )
+                : sessions.map((s) => {
+                    const label = (s.title || s.sessionId).slice(0, 28);
+                    return h("option", { key: s.sessionId, value: s.sessionId },
+                      (s.sessionId === activeSid ? "● 当前 · " : "") +
+                      label +
+                      (s.cachedCompactions ? ` [${s.cachedCompactions}压]` : "")
+                    );
+                  })
+            ),
+            pinnedExternal && activeSid && viewSid !== activeSid
+              ? h("button", {
+                  type: "button",
+                  className: "dit-btn warn",
+                  onClick: () => { setPinnedExternal(false); setViewSid(activeSid); },
+                }, "回当前会话")
+              : null,
+            h("span", { className: "dit-sep" }),
+
+            // Sidecar model selector + analyze buttons
+            h("select", {
+              className: "dit-select",
+              style: { maxWidth: 165 },
+              value: selectedModelKey,
+              title: "选择独立旁路子代理模型（不污染当前会话上下文）",
+              onChange: (e) => {
+                const val = e.target.value;
+                setSelectedModelKey(val);
+                const parts = val.split("::");
+                saveSettings({ provider: parts[0] || "", model: parts.slice(1).join("::") || "" });
+              },
+            },
+              h("option", { value: "" }, "旁路模型：自动优选"),
+              models.map((m) => h("option", { key: m.provider + "::" + m.model, value: m.provider + "::" + m.model },
+                `${m.providerName} / ${m.modelName}`
+              ))
+            ),
+            analysisStatus.running
+              ? h("button", { type: "button", className: "dit-btn danger", onClick: stopAnalyze },
+                  `停止 (${analysisStatus.done}/${analysisStatus.total})`
+                )
+              : h(react.Fragment, null,
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn primary",
+                    title: "用独立旁路子代理提炼尚未总结的轮次与压缩点（增量不重复）",
+                    onClick: () => triggerAnalyze("missing"),
+                  }, stats.llmTurns < stats.totalTurns
+                    ? `子代理提炼 (${stats.totalTurns - stats.llmTurns}待析)`
+                    : "子代理增量同步"
+                  ),
+                  stats.summaryCompactions > 0
+                    ? h("button", {
+                        type: "button",
+                        className: "dit-btn warn",
+                        title: "让旁路子代理逐一比对压缩摘要与被覆盖轮次的原始需求，揪出被遗漏的原意",
+                        onClick: () => triggerAnalyze("compactions"),
+                      }, `审计压缩 (${stats.summaryCompactions})`)
+                    : null
+                ),
+            h("label", {
+              style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", cursor: "pointer" },
+              title: "开启后每当新轮次结束或发生压缩，后台自动旁路总结",
+            },
+              h("input", {
+                type: "checkbox",
+                checked: autoAnalyze,
+                onChange: (e) => {
+                  const v = e.target.checked;
+                  setAutoAnalyze(v);
+                  saveSettings({ autoAnalyze: v });
+                },
+              }),
+              "自动旁路"
+            ),
+            h("button", {
+              type: "button",
+              className: "dit-btn",
+              title: "刷新最新会话记录",
+              onClick: () => { loadTree(viewSid, false); refreshMeta(); },
+            }, loading ? "…" : "刷新"),
+
+            // Right side: layout mode switches when inside floating overlay
+            h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 } },
+              h("button", {
+                type: "button",
+                className: "dit-btn" + (viewMode === "graph" ? " active" : ""),
+                onClick: () => setViewMode("graph"),
+              }, "树状图"),
+              h("button", {
+                type: "button",
+                className: "dit-btn" + (viewMode === "list" ? " active" : ""),
+                onClick: () => setViewMode("list"),
+              }, "清单"),
+              !embedded ? h(react.Fragment, null,
+                h("span", { className: "dit-sep" }),
+                h("label", {
+                  className: "dit-opacity-wrap",
+                  title: "调节悬浮窗透明度（30% ~ 100%）",
+                  onMouseDown: (e) => e.stopPropagation(),
+                },
+                  h("span", null, `透明 ${Math.round((ov.opacity ?? 0.94) * 100)}%`),
+                  h("input", {
+                    type: "range",
+                    className: "dit-opacity-slider",
+                    min: 30,
+                    max: 100,
+                    step: 2,
+                    value: Math.round((ov.opacity ?? 0.94) * 100),
+                    onChange: (e) => setOverlay({ opacity: Number(e.target.value) / 100 }),
+                  })
+                ),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn" + (ov.mode === "quarter" ? " active" : ""),
+                  onClick: () => setOverlay({ mode: "quarter", dockHeightVh: 28 }),
+                }, "1/4屏"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn" + (ov.mode === "half" ? " active" : ""),
+                  onClick: () => setOverlay({ mode: "half", dockHeightVh: 48 }),
+                }, "上半屏"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn" + (ov.mode === "float" ? " active" : ""),
+                  onClick: () => setOverlay({ mode: "float" }),
+                }, "悬浮窗"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn" + (ov.mode === "wide" ? " active" : ""),
+                  onClick: () => setOverlay({ mode: "wide" }),
+                }, "大画布"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  title: `收起为胶囊（${SURFACE.shortcutLabel}）`,
+                  onClick: () => setOverlay({ open: false }),
+                }, "收起")
+              ) : null
+            )
+          );
+
+          /* ── Render Subbar: Mainline Goal + Filters + Stats ── */
+          const subBar = h("div", { className: "dit-subbar" },
+            editingGoal
+              ? h("div", { style: { display: "inline-flex", alignItems: "center", gap: 5, flex: "1 1 260px" } },
+                  h("input", {
+                    className: "dit-input",
+                    style: { flex: 1, minWidth: 180 },
+                    value: goalDraft,
+                    placeholder: "输入本项目的核心主线目标（锁定后将严格按此区分主线/支线）",
+                    onChange: (e) => setGoalDraft(e.target.value),
+                    onKeyDown: (e) => {
+                      if (e.key === "Enter") {
+                        setEditingGoal(false);
+                        saveNodeUpdate({ mainlineGoal: goalDraft, lockMainline: true });
+                      } else if (e.key === "Escape") {
+                        setEditingGoal(false);
+                      }
+                    },
+                  }),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn primary",
+                    onClick: () => {
+                      setEditingGoal(false);
+                      saveNodeUpdate({ mainlineGoal: goalDraft, lockMainline: true });
+                    },
+                  }, "锁定主线"),
+                  h("button", { type: "button", className: "dit-btn", onClick: () => setEditingGoal(false) }, "取消")
+                )
+              : h("div", {
+                  className: "dit-goal-chip",
+                  title: "点击编辑并锁定本项目主线目标：\n" + (tree?.mainlineGoal || ""),
+                  onClick: () => { setGoalDraft(tree?.mainlineGoal || ""); setEditingGoal(true); },
+                },
+                  h("span", { style: { fontWeight: 700, color: "var(--dit-accent-text, #7c9bff)" } }, tree?.lockMainline ? "📌 主线:" : "🎯 主线:"),
+                  h("span", { style: { overflow: "hidden", textOverflow: "ellipsis" } }, tree?.mainlineGoal || "点击设定项目主线目标")
+                ),
+
+            h("span", { className: "dit-stat-pill" }, `共 ${stats.totalTurns || 0} 轮`),
+            h("span", { className: "dit-stat-pill", style: { color: "var(--dit-accent-text, #7c9bff)" } }, `主线 ${stats.mainTurns || 0}`),
+            h("span", { className: "dit-stat-pill", style: { color: "#a78bfa" } }, `支线 ${stats.sideTurns || 0}`),
+            h("span", { className: "dit-stat-pill", style: { color: stats.summaryCompactions ? "#fbbf24" : undefined } },
+              `压缩 ${stats.summaryCompactions || 0}`
+            ),
+            stats.openIssuesCount > 0
+              ? h("span", { className: "dit-stat-pill", style: { color: "#f87171" } }, `待解 ${stats.openIssuesCount}`)
+              : null,
+
+            analysisStatus.running
+              ? h("span", { className: "dit-stat-pill", style: { color: "var(--dit-warn-text, #fbbf24)" } },
+                  `⏳ ${analysisStatus.phase}`
+                )
+              : null,
+
+            h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 } },
+              [
+                ["all", "全部"],
+                ["main", "主线"],
+                ["side", "支线"],
+                ["open", "待解决"],
+                ["compact", "压缩点"],
+              ].map(([k, lbl]) => h("button", {
+                key: k,
+                type: "button",
+                className: "dit-btn" + (filter === k ? " active" : ""),
+                onClick: () => setFilter(k),
+              }, lbl)),
+              h("input", {
+                className: "dit-input",
+                style: { width: 120 },
+                value: search,
+                placeholder: "搜索任务/摘要…",
+                onChange: (e) => setSearch(e.target.value),
+              })
+            )
+          );
+
+          /* ── Render Graph Canvas ── */
+          const graphView = h("div", {
+            ref: canvasRef,
+            className: "dit-canvas-wrap" + (panning ? " panning" : ""),
+            onMouseDown: onCanvasMouseDown,
+            onWheel: onCanvasWheel,
+          },
+            error
+              ? h("div", { style: { padding: 24, color: "#f87171" } }, "加载失败：", error)
+              : !tree || layout.items.length === 0
+                ? h("div", { style: { padding: 28, color: "var(--dsw-alias-label-secondary,#94a3b8)", textAlign: "center" } },
+                    loading ? "正在读取会话日志与压缩点…" : "当前会话还没有对话轮次。发送一条消息后这里会自动生成任务进程树。"
+                  )
+                : h("div", {
+                    className: "dit-canvas-stage",
+                    style: {
+                      width: layout.width,
+                      height: layout.height,
+                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                    },
+                  },
+                    // Swimlane backgrounds (Lane 0 = Mainline, Lane 1+ = Side Branches)
+                    Array.from({ length: layout.laneCount }).map((_, laneIdx) =>
+                      h("div", {
+                        key: "lane-" + laneIdx,
+                        className: "dit-lane-band",
+                        style: {
+                          top: laneIdx === 0 ? 0 : PAD_Y + laneIdx * LANE_H - 18,
+                          height: laneIdx === 0 ? PAD_Y + CARD_H + 18 : LANE_H,
+                          background: laneIdx === 0 ? "rgba(77,107,254,0.035)" : "transparent",
+                        },
+                      },
+                        h("span", { className: "dit-lane-tag" }, laneIdx === 0 ? "MAINLINE · 项目主线 & 压缩关卡" : `SIDE BRANCH · 支线泳道 #${laneIdx}`)
+                      )
+                    ),
+
+                    // SVG Bezier Edges
+                    h("svg", {
+                      width: layout.width,
+                      height: layout.height,
+                      style: { position: "absolute", inset: 0, pointerEvents: "none", overflow: "visible" },
+                    },
+                      layout.edges.map((e) => h("path", {
+                        key: e.id,
+                        d: bezierPath(e),
+                        fill: "none",
+                        stroke: e.kind === "compact" ? "#f59e0b" : e.kind === "side" ? "#8b5cf6" : "#4d6bfe",
+                        strokeWidth: e.kind === "main" ? 2.4 : 1.8,
+                        strokeDasharray: e.kind === "side" ? "6 4" : undefined,
+                        opacity: e.kind === "side" ? 0.72 : 0.82,
+                      }))
+                    ),
+
+                    // Nodes & Compaction Gate Cards
+                    layout.items.map((it) => {
+                      const matched = itemMatches(it);
+                      if (it.kind === "compaction") {
+                        const c = it.data;
+                        const isSel = selectedItem && selectedItem.kind === "compaction" && selectedItem.compactionId === c.compactionId;
+                        const lostCount = c.audit
+                          ? (c.audit.lostRequirements || []).length
+                          : (c.localMissedHints || []).length;
+                        const rangeText = c.coveredTurnRange
+                          ? `覆 T${c.coveredTurnRange.from}~T${c.coveredTurnRange.to}`
+                          : `seq ${c.summarySeq}`;
+                        return h("div", {
+                          key: it.id,
+                          className: "dit-compact-card" + (isSel ? " active" : "") + (!matched ? " dimmed" : ""),
+                          style: { left: it.x, top: it.y, width: it.w, height: it.h },
+                          onClick: () => setSelectedItem({ kind: "compaction", compactionId: c.compactionId }),
+                        },
+                          h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 } },
+                            h("span", { style: { fontWeight: 700, fontSize: 11.5, color: "var(--dit-warn-text, #fbbf24)" } },
+                              c.kind === "summary" ? `⚡ 压缩 #${c.summaryIndex || c.index}` : "✂ 工具裁剪"
+                            ),
+                            c.audit
+                              ? h("span", {
+                                  className: "dit-badge",
+                                  style: {
+                                    background: c.audit.fidelityScore >= 80 ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.22)",
+                                    color: c.audit.fidelityScore >= 80 ? "#34d399" : "#fca5a5",
+                                  },
+                                }, `保真 ${c.audit.fidelityScore}%`)
+                              : null
+                          ),
+                          h("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-primary,#fde68a)" } },
+                            `${rangeText} · -${formatTokens(c.shadowedTokenCount)} tok`
+                          ),
+                          h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5 } },
+                            lostCount > 0
+                              ? h("span", { style: { color: "var(--dit-danger-text, #fca5a5)", fontWeight: 600 } }, `⚠ ${lostCount} 项疑似遗漏`)
+                              : h("span", { style: { color: "var(--dsw-alias-label-secondary,#cbd5e1)" } }, "点开看摘要原文"),
+                            h("span", { style: { opacity: 0.7 } }, c.manual ? "手动" : "自动")
+                          )
+                        );
+                      }
+
+                      const n = it.data;
+                      const stMeta = STATUS_META[n.status] || STATUS_META.partial;
+                      const isSel = selectedItem && selectedItem.kind === "node" && selectedItem.turn === n.turn;
+                      const isChecked = Boolean(checkedTurns[n.turn]);
+                      const openCount = Array.isArray(n.openIssues) ? n.openIssues.length : 0;
+
+                      return h("div", {
+                        key: it.id,
+                        className: "dit-node " + n.branch + (isSel ? " active" : "") + (isChecked ? " checked" : "") + (!matched ? " dimmed" : ""),
+                        style: { left: it.x, top: it.y, width: it.w, height: it.h },
+                        onClick: () => setSelectedItem({ kind: "node", turn: n.turn }),
+                      },
+                        h("div", { className: "dit-node-head" },
+                          h("input", {
+                            type: "checkbox",
+                            checked: isChecked,
+                            title: "勾选以批量提取引用",
+                            onClick: (e) => e.stopPropagation(),
+                            onChange: (e) => toggleCheck(n.turn, e),
+                          }),
+                          h("span", { className: "dit-turn-tag" }, `T${n.turn}`),
+                          h("span", {
+                            className: "dit-badge",
+                            style: n.branch === "main"
+                              ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8aa5ff)" }
+                              : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" },
+                          }, n.branch === "main" ? `主线 ${n.relevance}%` : `支线·${(n.branchTopic || "").slice(0, 6)}`),
+                          h("span", {
+                            className: "dit-badge",
+                            style: { marginLeft: "auto", background: stMeta.bg, color: stMeta.color },
+                          }, `${n.completion}%`)
+                        ),
+                        h("div", { className: "dit-node-title", title: n.title }, n.title),
+                        h("div", { className: "dit-node-brief" },
+                          (n.source === "llm" ? "✦ " : "") + (n.didWhat || n.userTask)
+                        ),
+                        h("div", { className: "dit-node-foot" },
+                          h("span", { style: { fontSize: 10.5, color: openCount > 0 ? "#fbbf24" : "var(--dsw-alias-label-secondary,#8d97ab)" } },
+                            openCount > 0 ? `⚠ ${openCount} 待解` : (n.source === "llm" ? "子代理已析" : "快速预解析")
+                          ),
+                          h("button", {
+                            type: "button",
+                            className: "dit-mini-quote",
+                            title: "提取本节点概括并直接引用到当前会话输入框",
+                            onClick: (e) => {
+                              e.stopPropagation();
+                              releaseToCurrentSession(
+                                formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""),
+                                `T${n.turn} ${n.title}`,
+                                "quote"
+                              );
+                            },
+                          }, "引用释放")
+                        )
+                      );
+                    })
+                  ),
+
+            // Canvas zoom/locate controls
+            h("div", { className: "dit-canvas-controls" },
+              h("button", { type: "button", className: "dit-btn", title: "缩小（锚定当前视口中心）", onClick: () => zoomAt(viewStateRef.current.zoom - 0.1) }, "-"),
+              h("button", {
+                type: "button",
+                className: "dit-btn",
+                style: { minWidth: 44, justifyContent: "center" },
+                title: "点击恢复 92% 默认比例（不丢失当前位置）",
+                onClick: () => zoomAt(0.92),
+              }, Math.round(zoom * 100) + "%"),
+              h("button", { type: "button", className: "dit-btn", title: "放大（锚定当前视口中心）", onClick: () => zoomAt(viewStateRef.current.zoom + 0.1) }, "+"),
+              h("button", { type: "button", className: "dit-btn", onClick: () => { setPan({ x: 20, y: 14 }); } }, "起点"),
+              h("button", { type: "button", className: "dit-btn", onClick: focusLatest }, "最新轮")
+            )
+          );
+
+          /* ── Render Compact List View ── */
+          const listView = h("div", { className: "dit-list-wrap" },
+            layout.items.filter(itemMatches).map((it) => {
+              if (it.kind === "compaction") {
+                const c = it.data;
+                const isSel = selectedItem && selectedItem.kind === "compaction" && selectedItem.compactionId === c.compactionId;
+                return h("div", {
+                  key: it.id,
+                  className: "dit-list-row" + (isSel ? " active" : ""),
+                  style: { borderColor: "rgba(245,158,11,0.5)", background: "rgba(245,158,11,0.08)" },
+                  onClick: () => setSelectedItem({ kind: "compaction", compactionId: c.compactionId }),
+                },
+                  h("span", { style: { fontWeight: 700, color: "var(--dit-warn-text, #fbbf24)" } }, `⚡ 压缩 #${c.summaryIndex || c.index}`),
+                  h("span", null, c.coveredTurnRange ? `覆盖 T${c.coveredTurnRange.from}~T${c.coveredTurnRange.to}` : `seq ${c.summarySeq}`),
+                  h("span", { style: { color: "var(--dsw-alias-label-secondary,#9aa4b8)" } }, `-${formatTokens(c.shadowedTokenCount)} tok`),
+                  c.audit ? h("span", { className: "dit-badge", style: { background: "rgba(16,185,129,0.16)", color: "var(--dit-ok-text, #34d399)" } }, `保真 ${c.audit.fidelityScore}%`) : null,
+                  h("span", { style: { marginLeft: "auto", opacity: 0.75 } }, "查看压缩摘要与遗漏项 →")
+                );
+              }
+              const n = it.data;
+              const stMeta = STATUS_META[n.status] || STATUS_META.partial;
+              const isSel = selectedItem && selectedItem.kind === "node" && selectedItem.turn === n.turn;
+              return h("div", {
+                key: it.id,
+                className: "dit-list-row " + n.branch + (isSel ? " active" : ""),
+                onClick: () => setSelectedItem({ kind: "node", turn: n.turn }),
+              },
+                h("input", {
+                  type: "checkbox",
+                  checked: Boolean(checkedTurns[n.turn]),
+                  onClick: (e) => e.stopPropagation(),
+                  onChange: (e) => toggleCheck(n.turn, e),
+                }),
+                h("span", { className: "dit-turn-tag", style: { width: 34 } }, `T${n.turn}`),
+                h("span", {
+                  className: "dit-badge",
+                  style: n.branch === "main"
+                    ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8aa5ff)" }
+                    : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" },
+                }, n.branch === "main" ? "主线" : "支线"),
+                h("div", { style: { flex: 1, minWidth: 0 } },
+                  h("div", { style: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.title),
+                  h("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.didWhat)
+                ),
+                h("span", { className: "dit-badge", style: { background: stMeta.bg, color: stMeta.color } }, `${stMeta.label} ${n.completion}%`),
+                h("button", {
+                  type: "button",
+                  className: "dit-mini-quote",
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    releaseToCurrentSession(formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""), `T${n.turn} ${n.title}`, "quote");
+                  },
+                }, "引用释放")
+              );
+            })
+          );
+
+          /* ── Render Detail Drawer (Node OR Compaction Point) ── */
+          let drawer = null;
+          if (activeDetail && activeDetail.kind === "node") {
+            const n = activeDetail.data;
+            const stMeta = STATUS_META[n.status] || STATUS_META.partial;
+            drawer = h("div", { className: "dit-drawer" },
+              h("div", { className: "dit-drawer-head" },
+                h("div", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 } },
+                  h("span", { className: "dit-turn-tag" }, `Turn #${n.turn}`),
+                  h("span", {
+                    className: "dit-badge",
+                    style: { background: stMeta.bg, color: stMeta.color },
+                  }, `${stMeta.label} ${n.completion}%`),
+                  h("span", { style: { fontSize: 10.5, color: "var(--dsw-alias-label-secondary,#8d97ab)" } },
+                    n.source === "llm" ? "✦ 子代理提炼" : "快速预解析"
+                  )
+                ),
+                h("button", { type: "button", className: "dit-btn", onClick: () => setSelectedItem(null) }, "✕")
+              ),
+              h("div", { className: "dit-drawer-body" },
+                h("div", { style: { fontWeight: 700, fontSize: 13.5, lineHeight: 1.35 } }, n.title),
+
+                // Quick mainline/side toggle & status selector
+                h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (n.branch === "main" ? " active" : ""),
+                    onClick: () => saveNodeUpdate({ turn: n.turn, branch: "main" }),
+                  }, "归为主线"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (n.branch === "side" ? " active" : ""),
+                    onClick: () => saveNodeUpdate({ turn: n.turn, branch: "side" }),
+                  }, "归为支线"),
+                  h("select", {
+                    className: "dit-select",
+                    value: n.status,
+                    onChange: (e) => {
+                      const st = e.target.value;
+                      saveNodeUpdate({ turn: n.turn, status: st, completion: st === "done" ? 100 : n.completion });
+                    },
+                  },
+                    Object.keys(STATUS_META).map((k) => h("option", { key: k, value: k }, STATUS_META[k].label))
+                  ),
+                  h("span", { style: { fontSize: 11, color: "var(--dsw-alias-label-secondary,#8d97ab)" } },
+                    `相关性 ${n.relevance}%`
+                  )
+                ),
+
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, "我本轮下发的任务（原意）"),
+                  h("div", { className: "dit-box" }, n.userTask || "（无）")
+                ),
+
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, "做了什么 / 产出与可选项"),
+                  h("div", { className: "dit-box" }, n.didWhat || "（无）")
+                ),
+
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, "与项目主线的关系"),
+                  h("div", { className: "dit-box" }, n.mainlineRelation || "—")
+                ),
+
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, `待解决问题 / 未决项 (${(n.openIssues || []).length})`),
+                  Array.isArray(n.openIssues) && n.openIssues.length > 0
+                    ? n.openIssues.map((iss, idx) => h("div", { key: idx, className: "dit-issue-row" },
+                        h("span", null, "• " + iss),
+                        h("button", {
+                          type: "button",
+                          className: "dit-mini-quote",
+                          onClick: () => releaseToCurrentSession(
+                            `请继续处理 Turn #${n.turn}（${n.title}）遗留的待解决问题：\n- ${iss}`,
+                            `T${n.turn} 待解决`,
+                            "draft"
+                          ),
+                        }, "释放")
+                      ))
+                    : h("div", { style: { fontSize: 11.5, color: "var(--dsw-alias-label-secondary,#8d97ab)" } }, "无明显遗留待解项")
+                ),
+
+                n.touchedFiles && n.touchedFiles.length > 0
+                  ? h("div", { className: "dit-section" },
+                      h("div", { className: "dit-section-label" }, "涉及文件"),
+                      h("div", { className: "dit-box", style: { fontSize: 11 } }, n.touchedFiles.join("\n"))
+                    )
+                  : null
+              ),
+              h("div", { className: "dit-drawer-foot" },
+                h("button", {
+                  type: "button",
+                  className: "dit-btn primary",
+                  onClick: () => releaseToCurrentSession(formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""), `T${n.turn} ${n.title}`, "quote"),
+                }, "引用块插入当前会话"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  onClick: () => releaseToCurrentSession(formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""), `T${n.turn} ${n.title}`, "draft"),
+                }, "写入输入框"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  onClick: () => releaseToCurrentSession(formatNodeRecall(n, ""), "", "copy"),
+                }, "复制"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  disabled: analysisStatus.running,
+                  onClick: () => triggerAnalyze("turn", { turn: n.turn }),
+                }, "重析本轮")
+              )
+            );
+          } else if (activeDetail && activeDetail.kind === "compaction") {
+            const c = activeDetail.data;
+            const audit = c.audit;
+            drawer = h("div", { className: "dit-drawer" },
+              h("div", { className: "dit-drawer-head" },
+                h("div", { style: { display: "flex", alignItems: "center", gap: 6 } },
+                  h("span", { style: { color: "var(--dit-warn-text, #fbbf24)" } },
+                    c.kind === "summary" ? `⚡ 压缩点 #${c.summaryIndex || c.index}` : "✂ 工具裁剪点"
+                  ),
+                  h("span", { style: { fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)" } },
+                    formatTime(c.time)
+                  )
+                ),
+                h("button", { type: "button", className: "dit-btn", onClick: () => setSelectedItem(null) }, "✕")
+              ),
+              h("div", { className: "dit-drawer-body" },
+                h("div", { className: "dit-box", style: { fontSize: 11.5 } },
+                  `触发位置：Turn #${c.afterTurn} 附近（${c.manual ? "手动 /compact" : "自动触发"}）\n` +
+                  `覆盖轮次：${c.coveredTurnRange ? `Turn #${c.coveredTurnRange.from} ~ Turn #${c.coveredTurnRange.to}（共 ${c.coveredTurns.length} 轮）` : "—"}\n` +
+                  `回收 Token：约 ${formatTokens(c.shadowedTokenCount)} tokens\n` +
+                  `摘要模型：${c.provider && c.model ? `${c.provider}/${c.model}` : "未记录"}`
+                ),
+
+                audit
+                  ? h(react.Fragment, null,
+                      h("div", { className: "dit-section" },
+                        h("div", { className: "dit-section-label" }, `子代理保真度审计 · ${audit.fidelityScore}/100`),
+                        h("div", { className: "dit-box" }, audit.summaryDigest || "已完成审计")
+                      ),
+                      audit.lostRequirements && audit.lostRequirements.length > 0
+                        ? h("div", { className: "dit-section" },
+                            h("div", { className: "dit-section-label", style: { color: "#f87171" } }, `被压缩遗漏/弱化的用户原意 (${audit.lostRequirements.length})`),
+                            audit.lostRequirements.map((lr, idx) => h("div", { key: idx, className: "dit-lost-row" },
+                              h("div", null,
+                                h("strong", { style: { color: lr.severity === "high" ? "#f87171" : "#fbbf24" } }, `[T${lr.turn}] `),
+                                lr.requirement
+                              ),
+                              h("div", { style: { display: "flex", gap: 5 } },
+                                h("button", {
+                                  type: "button",
+                                  className: "dit-mini-quote",
+                                  onClick: () => releaseToCurrentSession(lr.recallPrompt, `恢复 T${lr.turn} 原意`, "quote"),
+                                }, "引用块召回"),
+                                h("button", {
+                                  type: "button",
+                                  className: "dit-btn",
+                                  style: { padding: "1px 6px", fontSize: 10.5 },
+                                  onClick: () => releaseToCurrentSession(lr.recallPrompt, "", "draft"),
+                                }, "写入输入框")
+                              )
+                            ))
+                          )
+                        : null,
+                      audit.distortionWarnings && audit.distortionWarnings.length > 0
+                        ? h("div", { className: "dit-section" },
+                            h("div", { className: "dit-section-label", style: { color: "var(--dit-warn-text, #fbbf24)" } }, "疑似原意偏差"),
+                            audit.distortionWarnings.map((w, idx) => h("div", { key: idx, className: "dit-issue-row" }, "⚠ " + w))
+                          )
+                        : null,
+                      audit.keptPoints && audit.keptPoints.length > 0
+                        ? h("div", { className: "dit-section" },
+                            h("div", { className: "dit-section-label", style: { color: "var(--dit-ok-text, #34d399)" } }, "摘要已保留的核心点"),
+                            h("div", { className: "dit-box" }, audit.keptPoints.map((k) => "• " + k).join("\n"))
+                          )
+                        : null
+                    )
+                  : c.localMissedHints && c.localMissedHints.length > 0
+                    ? h("div", { className: "dit-section" },
+                        h("div", { className: "dit-section-label", style: { color: "var(--dit-warn-text, #fbbf24)" } }, `快速初筛：摘要中较少提及的轮次 (${c.localMissedHints.length})`),
+                        c.localMissedHints.map((hint, idx) => h("div", { key: idx, className: "dit-issue-row" },
+                          h("span", null, `[T${hint.turn}] ${hint.userPromptPreview}`),
+                          h("button", {
+                            type: "button",
+                            className: "dit-mini-quote",
+                            onClick: () => setSelectedItem({ kind: "node", turn: hint.turn }),
+                          }, "看T" + hint.turn)
+                        ))
+                      )
+                    : null,
+
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, "压缩生成的摘要原文（到底摘了什么）"),
+                  h("div", { className: "dit-box", style: { maxHeight: 280, overflowY: "auto", fontSize: 11.5 } },
+                    c.summaryText || "（本次压缩未记录文本摘要）"
+                  )
+                )
+              ),
+              h("div", { className: "dit-drawer-foot" },
+                c.kind === "summary"
+                  ? h("button", {
+                      type: "button",
+                      className: "dit-btn warn",
+                      disabled: analysisStatus.running,
+                      onClick: () => triggerAnalyze("compactions", { compactionId: c.compactionId }),
+                    }, audit ? "重新深度审计" : "子代理深度审计遗漏原意")
+                  : null,
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  onClick: () => releaseToCurrentSession(
+                    `【引用压缩点 #${c.summaryIndex || c.index} 摘要】\n${c.summaryText || ""}`,
+                    `压缩 #${c.summaryIndex || c.index} 摘要`,
+                    "quote"
+                  ),
+                }, "引用此摘要"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  onClick: () => releaseToCurrentSession(c.summaryText || "", "", "copy"),
+                }, "复制原文")
+              )
+            );
+          }
+
+          /* ── Batch Multi-Select Release Bar ── */
+          const batchBar = checkedNodeList.length > 0
+            ? h("div", { className: "dit-batch-bar" },
+                h("span", { style: { fontWeight: 600 } }, `已选 ${checkedNodeList.length} 轮概括`),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn primary",
+                  onClick: () => releaseToCurrentSession(
+                    formatBatchRecall(checkedNodeList, tree),
+                    `进程树 ${checkedNodeList.map((n) => "T" + n.turn).join(",")}`,
+                    "quote"
+                  ),
+                }, "引用块插入当前会话"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  onClick: () => releaseToCurrentSession(formatBatchRecall(checkedNodeList, tree), "", "draft"),
+                }, "写入输入框"),
+                h("button", {
+                  type: "button",
+                  className: "dit-btn",
+                  onClick: () => releaseToCurrentSession(formatBatchRecall(checkedNodeList, tree), "", "copy"),
+                }, "复制"),
+                h("button", { type: "button", className: "dit-btn", onClick: () => setCheckedTurns({}) }, "清空")
+              )
+            : null;
+
+          const ditTheme = detectLightTheme() ? "light" : "dark";
+          return h("div", { className: embedded ? "dit-embedded" : undefined, "data-dit-theme": embedded ? ditTheme : undefined, style: embedded ? undefined : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 } },
+            topBar,
+            subBar,
+            h("div", { className: "dit-body" },
+              viewMode === "graph" ? graphView : listView,
+              drawer,
+              batchBar
+            )
+          );
+        }
+
+        /* ── Floating Overlay Host (shell.overlay): Collapsible Pill + Resizable Dock/Float Window ── */
+        function SessionTreeOverlayHost() {
+          useInjectCss();
+          const ov = useOverlayState();
+          const [miniStat, setMiniStat] = useState({ turns: 0, compactions: 0, running: false });
+          const dragRef = useRef(null);
+
+          // Lightweight periodic badge refresh when collapsed
+          useEffect(() => {
+            let alive = true;
+            const poll = async () => {
+              const sid = getActiveSessionId();
+              if (!sid || !alive) return;
+              try {
+                const data = await apiJson("/tree?sessionId=" + encodeURIComponent(sid));
+                if (!alive || !data?.tree) return;
+                setMiniStat({
+                  turns: data.tree.stats?.totalTurns || 0,
+                  compactions: data.tree.stats?.summaryCompactions || 0,
+                  running: Boolean(data.tree.analysisStatus?.running),
+                });
+              } catch { /* ignore */ }
+            };
+            poll();
+            const iv = setInterval(poll, 7000);
+            return () => { alive = false; clearInterval(iv); };
+          }, []);
+
+          // Keyboard shortcut Alt+Shift+T (Option+Shift+T on macOS) to toggle floating tree
+          useEffect(() => {
+            const onKey = (e) => {
+              if (e.altKey && e.shiftKey && String(e.key || "").toLowerCase() === "t") {
+                e.preventDefault();
+                setOverlay((s) => ({ open: !s.open }));
+              }
+            };
+            window.addEventListener("keydown", onKey);
+            return () => window.removeEventListener("keydown", onKey);
+          }, []);
+
+          // Drag-resize handlers for top dock (height) and float window (move + resize)
+          const startDockResize = (e) => {
+            e.preventDefault();
+            const startY = e.clientY;
+            const startVh = ov.dockHeightVh || 30;
+            const onMove = (ev) => {
+              const vh = Math.max(18, Math.min(86, startVh + ((ev.clientY - startY) / window.innerHeight) * 100));
+              setOverlay({ dockHeightVh: Math.round(vh * 10) / 10 });
+            };
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          };
+
+          // Drag-to-move works from ANY mode (dragging a docked/wide panel seamlessly detaches into free float!)
+          const startFloatMove = (e) => {
+            if (e.button !== 0) return;
+            if (e.target && e.target.closest && e.target.closest("button, select, input, label, a")) return;
+            e.preventDefault();
+            const shellEl = e.currentTarget && e.currentTarget.closest ? e.currentTarget.closest(".dit-shell") : null;
+            const liveBox = shellEl ? shellEl.getBoundingClientRect() : null;
+            const startRect = ov.mode === "float"
+              ? Object.assign({}, ov.floatRect)
+              : {
+                  x: liveBox ? Math.round(liveBox.left) : 24,
+                  y: liveBox ? Math.max(SAFE_TOP_PX, Math.round(liveBox.top)) : SAFE_TOP_PX,
+                  w: liveBox ? Math.min(Math.round(liveBox.width), Math.max(680, window.innerWidth - 60)) : Math.min(920, window.innerWidth - 48),
+                  h: liveBox ? Math.min(Math.round(liveBox.height), Math.max(280, window.innerHeight - 100)) : 340,
+                };
+            const startX = e.clientX;
+            const startY = e.clientY;
+            let detached = ov.mode === "float";
+
+            const onMove = (ev) => {
+              const dx = ev.clientX - startX;
+              const dy = ev.clientY - startY;
+              if (!detached && Math.hypot(dx, dy) < 6) return;
+              detached = true;
+              const nx = Math.max(6, Math.min(window.innerWidth - 260, startRect.x + dx));
+              const ny = Math.max(SAFE_TOP_PX, Math.min(window.innerHeight - 90, startRect.y + dy));
+              setOverlay({
+                mode: "float",
+                floatRect: Object.assign({}, startRect, { x: Math.round(nx), y: Math.round(ny) }),
+              });
+            };
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          };
+
+          // Draggable collapsed pill (click opens, drag moves anywhere below titlebar)
+          const onPillMouseDown = (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const startRight = ov.pillPos?.right ?? 20;
+            const startTop = Math.max(SAFE_TOP_PX + 4, ov.pillPos?.top ?? 52);
+            let moved = false;
+            const onMove = (ev) => {
+              const dx = ev.clientX - startX;
+              const dy = ev.clientY - startY;
+              if (!moved && Math.hypot(dx, dy) < 5) return;
+              moved = true;
+              const nextRight = Math.max(8, Math.min(window.innerWidth - 140, startRight - dx));
+              const nextTop = Math.max(SAFE_TOP_PX + 2, Math.min(window.innerHeight - 44, startTop + dy));
+              setOverlay({ pillPos: { right: Math.round(nextRight), top: Math.round(nextTop) } });
+            };
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+              if (!moved) setOverlay({ open: true });
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          };
+
+          const startFloatResize = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const rect = Object.assign({}, ov.floatRect);
+            const onMove = (ev) => {
+              const nw = Math.max(480, Math.min(window.innerWidth - rect.x - 8, rect.w + (ev.clientX - startX)));
+              const nh = Math.max(220, Math.min(window.innerHeight - rect.y - 8, rect.h + (ev.clientY - startY)));
+              setOverlay({ floatRect: Object.assign({}, rect, { w: Math.round(nw), h: Math.round(nh) }) });
+            };
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          };
+
+          const toastEl = ov.toast
+            ? h("div", { className: "dit-toast" + (ov.toast.kind === "err" ? " err" : ov.toast.kind === "warn" ? " warn" : "") }, ov.toast.text)
+            : null;
+
+          if (!ov.open) {
+            const pillTop = Math.max(SAFE_TOP_PX + 2, ov.pillPos?.top ?? 52);
+            const pillRight = Math.max(8, ov.pillPos?.right ?? 20);
+            return h(react.Fragment, null,
+              h("button", {
+                type: "button",
+                className: "dit-pill",
+                style: { top: pillTop + "px", right: pillRight + "px", opacity: Math.max(0.55, ov.opacity ?? 0.94) },
+                title: `点击打开原意进程树（按住可拖动位置，快捷键 ${SURFACE.shortcutLabel}）`,
+                onMouseDown: onPillMouseDown,
+              },
+                h("span", { className: "dit-pill-dot" + (miniStat.running ? " busy" : "") }),
+                h("span", null, "🌳 原意树"),
+                miniStat.turns > 0
+                  ? h("span", { style: { opacity: 0.78 } }, `${miniStat.turns}轮` + (miniStat.compactions > 0 ? ` · ${miniStat.compactions}压缩` : ""))
+                  : null
+              ),
+              toastEl
+            );
+          }
+
+          const isDock = ov.mode === "quarter" || ov.mode === "half";
+          const isFloat = ov.mode === "float";
+          const shellClass = "dit-shell " + (isDock ? "mode-dock" : isFloat ? "mode-float" : "mode-wide");
+          const panelOpacity = Math.max(0.3, Math.min(1, Number(ov.opacity ?? 0.94)));
+          const shellStyle = isDock
+            ? {
+                height: `min(${ov.dockHeightVh || 30}vh, calc(100vh - ${SAFE_TOP_PX + 12}px))`,
+                opacity: panelOpacity,
+              }
+            : isFloat
+              ? {
+                  left: Math.max(6, Math.min(ov.floatRect.x, Math.max(12, window.innerWidth - 480))) + "px",
+                  top: Math.max(SAFE_TOP_PX, Math.min(ov.floatRect.y, Math.max(SAFE_TOP_PX, window.innerHeight - 220))) + "px",
+                  width: Math.min(ov.floatRect.w, window.innerWidth - 16) + "px",
+                  height: Math.min(ov.floatRect.h, window.innerHeight - SAFE_TOP_PX - 12) + "px",
+                  opacity: panelOpacity,
+                }
+              : { opacity: panelOpacity };
+
+          return h(react.Fragment, null,
+            h("div", { className: shellClass, "data-dit-theme": detectLightTheme() ? "light" : "dark", style: shellStyle },
+              h(SessionTreeWorkspace, { embedded: false, onDragStart: startFloatMove }),
+              isDock ? h("div", { className: "dit-resize-bottom", title: "拖拽调节悬浮区高度", onMouseDown: startDockResize }) : null,
+              isFloat ? h("div", { className: "dit-resize-corner", title: "拖拽调节窗口大小", onMouseDown: startFloatResize }) : null
+            ),
+            toastEl
+          );
+        }
+
+        /* ── Input Bar Trigger Button (conversation.input.right) ── */
+        function InputTriggerButton() {
+          useInjectCss();
+          const ov = useOverlayState();
+          return h("button", {
+            type: "button",
+            className: "dit-input-trigger" + (ov.open ? " on" : ""),
+            title: `打开/收起原意进程树悬浮窗 (${SURFACE.shortcutLabel})`,
+            onClick: () => setOverlay((s) => ({ open: !s.open })),
+          }, "🌳 树");
+        }
+
+        /* ── Cordis Client Plugin Registration ── */
+        function apply(ctx) {
+          hostCtx = ctx;
+
+          // Bind optional host UI services without blocking slot registration
+          try {
+            if (typeof ctx.inject === "function") {
+              ctx.inject(["sessions"], (s) => { hostSessions = s.sessions; });
+              ctx.inject(["uiWorkspace"], (s) => { hostWorkspace = s.uiWorkspace; });
+              ctx.inject(["conversation"], (s) => { hostConversation = s.conversation; });
+            }
+          } catch { /* ignore */ }
+
+          // 1. Global adjustable floating overlay / top 1/4-or-half dock (similar to dsh-purge)
+          try {
+            ctx.slots.inject("shell.overlay", () => ctx.slots.register({
+              name: "shell.overlay",
+              id: "dsh-intent-tree-overlay",
+              order: 55,
+            }, () => h(SessionTreeOverlayHost)));
+          } catch (e) {
+            console.warn("[dsh-intent-tree] shell.overlay register failed:", e);
+          }
+
+          // 2. Native conversation tab next to 「对话 / 轨迹」
+          try {
+            ctx.slots.inject("conversation.view", () => ctx.slots.register({
+              name: "conversation.view",
+              id: "intent-tree",
+              order: 24,
+              label: () => "原意树",
+            }, (props) => h(SessionTreeWorkspace, { embedded: true, propSessionId: props && props.sessionId })));
+          } catch (e) {
+            console.warn("[dsh-intent-tree] conversation.view register failed:", e);
+          }
+
+          // 3. Compact trigger inside the composer right-hand toolbar
+          try {
+            ctx.slots.inject("conversation.input.right", () => ctx.slots.register({
+              name: "conversation.input.right",
+              id: "dsh-intent-tree-trigger",
+              order: 22,
+            }, () => h(InputTriggerButton)));
+          } catch { /* optional slot */ }
+        }
+
+        exports.name = PLUGIN_ID;
+        exports.inject = ["slots"];
+        exports.apply = apply;
+        exports.__test = { computeWorkflowLayout, formatNodeRecall, formatBatchRecall, reclassifyHeuristicTreeIfNeeded, detectSurfaceInfo, SessionTreeWorkspace, CSS };
+        return module.exports;
+      },
+    });
+  } catch (err) {
+    console.warn("[dsh-intent-tree] client load error:", err);
+  }
+})();

@@ -1,0 +1,174 @@
+<div align="center">
+
+<img src="./docs/banner.svg" alt="dsh-intent-tree banner" width="100%" />
+
+# 🌳 dsh-intent-tree
+
+**DeepSeek Harness 长会话原意进程树 & 上下文压缩保真度审计插件**
+
+*把 100+ 轮长对话自动梳理为主/支线结构化概括树，透视每一次压缩摘要与遗漏原意，支持可拖动调透明悬浮窗与一键引用释放。*
+
+[English](./README.en.md) · [快速安装](#-快速安装) · [功能演示](#-界面预览) · [平台与版本适配](#-平台与版本适配矩阵) · [常见问题](#-使用与发布注意事项)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-f59e0b.svg)](#)
+
+</div>
+
+---
+
+## 为什么需要 `dsh-intent-tree`？
+
+当你用 DeepSeek Harness 连续进行 **50 ~ 200 轮**深度开发或长周期项目协作时，经过多次上下文压缩（`compaction`），往往会出现四个致命痛点：
+
+1. **原意漂移与被曲解**：早期定下的硬性约束经过 3~5 次滚动压缩后被摘要吃掉，模型开始悄悄违背你的初衷。
+2. **遗忘每轮任务与未决项**：中途提出的待确认可选项、报错遗留项沉没在几万行日志里，连自己都忘了哪些做完了、哪些还悬着。
+3. **压缩黑盒**：只知道发生过压缩，却看不到**每次压缩点在哪一轮、压缩摘要到底摘了什么、漏了哪些原话**。
+4. **主线与支线混作一团**：临时查资料、排环境、盘点进度、方案发散和核心代码开发搅在一起，既不好回溯又污染思路。
+
+**`dsh-intent-tree`** 不让你重新爬几百屏聊天记录，也不强迫你回退时间点重聊——它作为**独立旁路插件**，把整场会话提炼成一棵**高密度结构化概括树**：看清每轮「我下发的任务 / 做了什么 / 完成度 / 待解决」，区分主线与支线，标出所有压缩点与遗漏项，并支持**点选节点一键将原意概括释放回当前聊天框**。
+
+---
+
+## ✨ 核心特性
+
+* **🌳 主线 / 支线自动结构树**：
+  * **双层引擎**：打开已有 100+ 轮老会话时先以**本地 TF-IDF 主题质心 + 意图识别**毫秒级出图（0 Token）；点击**「子代理提炼」**后由独立旁路模型逐批深度提炼，不占用、不污染主会话上下文。
+  * **高相关内容走主线（蓝色实线主干）**，**低相关/资料检索/环境排查/进度审计/方案探讨自动分叉到支线泳道（紫色虚线）**，支持随时锁定项目主线目标或手动调整节点归属。
+* **⚡ 压缩点关卡 & 原意保真度审计**：
+  * 直接读取 DSH `dsh-session` 不可变事件流中的 `compaction/summary` 事件，在主干对应位置嵌入 **`⚡ 压缩 #N`** 关卡节点。
+  * 点开即可查看**覆盖轮次区间、回收 Token、摘要模型与完整压缩摘要原文**；点击**「审计压缩」**让旁路子代理逐条比对原始用户要求与压缩摘要，标出**保真度评分、遗漏的硬约束、原意偏差警告**，每条遗漏项均可**一键召回释放回当前对话**。
+* **🪟 类似 `dsh-purge` 的可调悬浮窗 + 原生「原意树」标签页**：
+  * **3 种呼出方式**：可拖动胶囊 **`🌳 原意树`**、快捷键 **`Alt + Shift + T`**（macOS 为 **`⌥⇧T`**）、输入框右侧 **`🌳 树`** 按钮；同时在「对话 / 轨迹」同级注册原生 **`原意树`** 标签页。
+  * **4 种形态 + 自由拖拽 + 透明度滑块**：支持 **`1/4 屏` / `上半屏` / `自由悬浮窗` / `大画布`**，任意模式下拖顶部 `⋮⋮` 即可自由移动位置，并支持 **`30% ~ 100%` 实时透明度调节**，边看树边聊不遮挡。
+  * **锚点缩放（`22% ~ 150%`）**：缩放时锁定当前视口中心或鼠标指针位置，在 180 轮最右侧缩略也绝不飞出画面。
+* **📎 单选 / 多选 / 跨会话一键引用释放**：
+  * 无需展开原始全文，点节点上的**「引用释放」**或勾选多轮走底栏批量释放，直接以 DSH 原生 **Quote 引用块** 或 **写入输入框** 塞回当前活跃会话。
+  * 支持顶栏下拉临时切看**另一个百轮历史会话**（真实读取左侧栏会话标题），把另一个窗口的节点概括跨会话释放到当前对话窗。
+* **🔒 零依赖 & 零污染**：
+  * 纯 Node.js ESM + 原生 React，零第三方 npm 依赖，打包体积轻量；只读会话日志，所有缓存原子存放在 `$DSH_HOME/data/dsh-intent-tree/`，HTTP 路由复用 DSH 原生连接鉴权与同源守卫。
+
+---
+
+## 📸 界面预览
+
+### 1. 主线 / 支线工作流树与节点详情抽屉
+<img src="./docs/preview/workflow-tree.png" alt="Workflow Tree Preview" width="100%" />
+
+### 2. 压缩点保真度审计与遗漏原意一键召回
+<img src="./docs/preview/compaction-audit.png" alt="Compaction Audit Preview" width="100%" />
+
+### 3. 半透明可拖动悬浮窗（1/4 屏 / 自由悬浮）+ 原生 Quote 引用释放
+<img src="./docs/preview/floating-overlay.png" alt="Floating Overlay Preview" width="100%" />
+
+---
+
+## 🔍 与现有 DSH 社区插件的差异
+
+| 维度 | `dsh-intent-tree` (本项目) | `dsh-context-tree` | `dsh-context` | `dsh-questtree` | `dsh-memory-tree` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 单会话 100+ 轮事后逐轮结构化概括 | ✅ 零延迟预解析 + 旁路 LLM | ❌ 仅截断片段 | ❌ 偏诊断统计 | ⚠️ 需前向手动维护 | ⚠️ 偏后端 MCP 记忆 |
+| 按每轮内容自动分主线 / 支线泳道 | ✅ 自动分类 + 可手动锁主线 | ⚠️ 仅显式 Fork | ❌ | ⚠️ 停靠区 | ✅ Root/Branch |
+| 压缩点原文 + 原意遗漏审计 & 召回 | ✅ 摘要原文 + 保真度审计 | ❌ | ⚠️ 展示事件与 Token | ❌ | ❌ |
+| 可拖动、可调透明度的悬浮工作流树 | ✅ 4种尺寸 + 30~100% 透明 | ❌ | ❌ 侧栏/标签页 | ❌ 面板 | ❌ 无画布 UI |
+| 单选/多选/跨会话一键 Quote 释放 | ✅ 原生 Quote + 写入输入框 | ⚠️ 自动首轮召回 | ❌ | ❌ | ❌ |
+
+---
+
+## 💻 平台与版本适配矩阵
+
+| 环境维度 | 适配状态 | 细节说明 |
+| :--- | :---: | :--- |
+| **Windows 10/11（Desktop Electron & Web）** | ✅ 完整支持 | 自动避让 Electron 顶部无边框标题栏（`44px`）与右上角 `— □ ×`；安装脚本使用 Junction 零权限要求 |
+| **macOS（Apple Silicon / Intel，Desktop & Web）** | ✅ 完整支持 | 自动避让 macOS 左上角红绿灯标题栏（`42px`），自动切换 `⌥⇧T` 与 `⌘ + 滚轮` 缩放，安装脚本使用 POSIX Symlink |
+| **Linux（Desktop & Web）** | ✅ 完整支持 | POSIX 路径与 Symlink 完整适配 |
+| **深色主题 & 浅色主题** | ✅ 自动跟随 | 复用 DSH 原生 `--dsw-alias-*` 变量并自动识别亮/暗模式调整高亮文字对比度 |
+| **DeepSeek Harness `0.2.2-rc.x`** | ✅ 主力验证 | 完整验证 `sessionQuery`、`sessionPersistence`、`llm.stream`、`conversation.input.insertQuote`、`shell.overlay` |
+| **DeepSeek Harness `0.2.0` / `0.2.1`** | ✅ 兼容兜底 | 三级会话读取兜底（`sessionQuery` → `sessions` → `sessionPersistence`）、三级输入框注入兜底（`input.shell` → `input.for` → DOM/剪贴板） |
+
+---
+
+## 🚀 快速安装
+
+### 方式一：一键脚本安装（推荐，同时支持 Desktop 桌面端与 Web 端）
+
+> 说明：官方 CLI 的 `dsh plugin --profile desktop add` 会拦截桌面端 profile，推荐使用本仓库自带的跨平台安装脚本（Windows / macOS / Linux 通用，安装前自动备份原有配置）。
+
+```bash
+git clone https://github.com/chenlaoer288/dsh-intent-tree.git
+cd dsh-intent-tree
+
+# 同时安装到本机已初始化的 desktop 和 web profile（--copy 会拷贝到 ~/.dsh/plugins/dsh-intent-tree）
+node scripts/install.mjs --copy
+
+# 或仅安装到指定 profile
+node scripts/install.mjs --profile desktop --copy
+node scripts/install.mjs --profile web --copy
+```
+
+### 方式二：通过 `dsh plugin` 安装（仅 Web 端）
+
+```bash
+# 从 GitHub Release Tarball 安装
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.1.0/dsh-intent-tree-0.1.0.tgz
+
+# 或从本地目录安装
+dsh plugin --profile web add file:/path/to/dsh-intent-tree
+```
+
+安装完成后，**重启 DeepSeek Harness**（Desktop 请完全退出托盘后重开；Web 重启 `dsh web`）即可生效。
+
+### 卸载
+
+```bash
+node scripts/uninstall.mjs              # 移除插件（保留历史分析缓存）
+node scripts/uninstall.mjs --purge-data # 移除插件并清空 ~/.dsh/data/dsh-intent-tree
+```
+
+---
+
+## ⌨️ 快捷操作一览
+
+| 操作 | 方式 |
+| :--- | :--- |
+| 打开 / 收起悬浮窗 | `Alt + Shift + T`（macOS：`⌥⇧T`） / 点击右上角 `🌳 原意树` / 输入框右侧 `🌳 树` |
+| 移动悬浮窗 | 任意模式下按住顶栏 `⋮⋮` 或空白处拖动，立即自由移动 |
+| 移动收起胶囊 | 按住 `🌳 原意树` 胶囊拖动到屏幕任意位置 |
+| 调节透明度 | 顶栏 `透明 30%~100%` 滑块 |
+| 画布平移 / 缩放 | 拖拽空白画布或滚轮平移；`Ctrl + 滚轮`（macOS：`⌘ + 滚轮`）或 `- / +` 以指针/视口中心锚点缩放 |
+| 全屏复盘 | 点击会话顶部与「对话 / 轨迹」并排的 **`原意树`** 原生标签页 |
+
+---
+
+## 🏗️ 架构简图
+
+```mermaid
+flowchart LR
+  A["dsh-session\n不可变事件流\n(含 compaction/summary)"] -->|只读| B["lib/extractor.js\n逐轮解析 + TF-IDF 主支线"]
+  B --> C["lib/store.js\n本地原子缓存\n$DSH_HOME/data/dsh-intent-tree"]
+  B --> D["lib/analyzer.js\n独立旁路子代理 (ctx.llm)\n增量提炼 + 压缩原意审计"]
+  D --> C
+  C --> E["lib/index.js\n/dsh-intent-tree/* HTTP API\n(DSH 鉴权 + 同源守卫)"]
+  E <--> F["client.js\nshell.overlay 可调悬浮窗\n+ conversation.view 标签页"]
+  F -->|一键引用释放| G["ctx.conversation.input\n原生 Quote / Draft 写入"]
+```
+
+---
+
+## 📌 使用与发布注意事项
+
+1. **旁路模型消耗可控**：打开会话默认只跑本地零成本 TF-IDF 预解析，**不会自动消耗任何 Token**；只有当你点击「子代理提炼 / 审计压缩」或主动勾选「自动旁路」时才会调用你选定的旁路模型（建议选择轻快便宜模型如 `deepseek-chat` / `flash` / `mini`）。
+2. **断点续析不重复烧 Token**：100+ 轮会话按批（默认每批 6 轮）边提炼边落盘，随时可点「停止」，下次点「子代理提炼」只补未分析的轮次。
+3. **隐私与安全**：插件仅监听本机 DSH WebServer 并走 DSH 原生连接鉴权，不向任何第三方遥测服务器上传数据；只读访问会话日志，不修改原始 `.jsonl.zstd` 文件。
+
+## 开发与测试
+
+```bash
+npm test
+```
+
+## License
+
+[MIT](./LICENSE) © 2026 [chenlaoer288](https://github.com/chenlaoer288)

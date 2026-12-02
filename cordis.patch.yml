@@ -1,0 +1,6 @@
+# dsh-intent-tree bundle patch
+# Mounts the host sidecar service (session parser, compaction auditor, LLM summarizer, HTTP API).
+# The browser overlay & conversation tab are discovered automatically via package.json -> dsh.client.
+- insert:
+    - id: dsh-intent-tree
+      name: dsh-intent-tree

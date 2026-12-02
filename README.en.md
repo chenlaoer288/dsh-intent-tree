@@ -1,0 +1,83 @@
+<div align="center">
+
+<img src="./docs/banner.svg" alt="dsh-intent-tree banner" width="100%" />
+
+# 🌳 dsh-intent-tree
+
+**Intent & Compaction Audit Workflow Tree Plugin for DeepSeek Harness**
+
+*Turn 100+ turn coding/research sessions into an interactive Mainline vs. Side-Branch summary tree, audit every context compaction for lost user requirements, and quote-inject node summaries straight back into your active chat.*
+
+[简体中文](./README.md) · [Quick Install](#-quick-install) · [Previews](#-previews) · [Compatibility](#-compatibility-matrix)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-f59e0b.svg)](#)
+
+</div>
+
+---
+
+## Why `dsh-intent-tree`?
+
+Long-running AI agent sessions (50–200+ turns) inevitably go through multiple rounds of context compaction. Over time:
+* Early hard constraints and user intent silently drift or get dropped from compaction summaries.
+* Unresolved questions, open choices, and partial tasks get buried thousands of lines back.
+* Tangential troubleshooting, reference lookups, and status checks mix linearly into the core project thread.
+
+**`dsh-intent-tree`** solves this without mutating or polluting your conversation:
+1. **Per-Turn Structured Summary Cards**: Each node shows *your original task*, *what was done / options produced*, *completion status*, *open issues*, and *relation to the project mainline* — not raw wall-of-text logs.
+2. **Automatic Mainline vs. Side-Branch Lanes**: Instant zero-token local TF-IDF + intent classification on open, upgradable on demand via an **independent sidecar LLM** (`ctx.llm.stream()`).
+3. **Compaction Gate & Fidelity Audit**: Embeds every `compaction/summary` event directly onto the timeline spine, shows the exact compaction summary text + covered turn range + reclaimed tokens, and lets the sidecar auditor pinpoint **dropped user requirements** with one-click recall.
+4. **Draggable, Opacity-Adjustable Floating Overlay + Native Tab**: Switch between `1/4 screen`, `Half screen`, `Free Float`, `Wide Canvas`, or the native `Intent Tree` conversation tab; drag from anywhere on the top bar; dial opacity from `30%` to `100%`.
+5. **One-Click & Batch Quote Release (Including Cross-Session)**: Select one or multiple summary nodes (even from another historical session) and inject them directly into your active composer as a native DSH Quote chip or draft block.
+
+---
+
+## 📸 Previews
+
+<img src="./docs/preview/workflow-tree.png" alt="Workflow Tree" width="100%" />
+<img src="./docs/preview/compaction-audit.png" alt="Compaction Fidelity Audit" width="100%" />
+<img src="./docs/preview/floating-overlay.png" alt="Floating Translucent Overlay" width="100%" />
+
+---
+
+## 💻 Compatibility Matrix
+
+* **OS**: Windows 10/11, macOS (Apple Silicon & Intel), Linux
+* **Surfaces**: DeepSeek Harness Desktop (Electron — automatic titlebar safe insets for both Windows window controls and macOS traffic lights) & `dsh web` (browser)
+* **Themes**: Automatic Dark & Light theme contrast adaptation
+* **DSH Versions**: Verified on `0.2.2-rc.5`; graceful fallbacks for `0.2.0-rc.2` ~ `0.2.2-rc.x`
+* **Runtime Dependencies**: Zero third-party npm packages
+
+---
+
+## 🚀 Quick Install
+
+```bash
+git clone https://github.com/chenlaoer288/dsh-intent-tree.git
+cd dsh-intent-tree
+
+# Cross-platform installer (handles both Desktop Electron & Web profiles with automatic backups)
+node scripts/install.mjs --copy
+```
+
+Restart DeepSeek Harness after installation, then press **`Alt+Shift+T`** (Windows/Linux) or **`⌥⇧T`** (macOS) to open the floating intent tree.
+
+### Uninstall
+
+```bash
+node scripts/uninstall.mjs              # Keep cached trees
+node scripts/uninstall.mjs --purge-data # Also delete ~/.dsh/data/dsh-intent-tree
+```
+
+## Development & Tests
+
+```bash
+npm test
+```
+
+## License
+
+[MIT](./LICENSE) © 2026 [chenlaoer288](https://github.com/chenlaoer288)

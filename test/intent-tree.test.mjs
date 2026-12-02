@@ -1,0 +1,384 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { Readable } from "node:stream";
+
+import { extractSessionTimeline, buildMergedTreeNodes, crossBaseName, crossDirName } from "../lib/extractor.js";
+import { IntentTreeStore } from "../lib/store.js";
+import { extractJsonPayload, resolveSidecarModel } from "../lib/analyzer.js";
+import { createIntentTreeRuntime } from "../lib/index.js";
+
+function makeSyntheticSessionEvents(cwd = "/Users/dev/auth-service") {
+  const t0 = 1764000000000;
+  return [
+    { type: "request/header", seq: 0, time: t0, data: { header: { config: { provider: "deepseek", model: "deepseek-chat" } }, reason: "initial" } },
+    { type: "turn/start", seq: 1, time: t0 + 100, data: { turn: 1 } },
+    {
+      type: "user/message",
+      seq: 2,
+      time: t0 + 110,
+      surfaceOp: "append",
+      data: { id: "m1", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "帮我重构 src/auth/token.ts 的刷新逻辑，要求支持并发锁并且禁止静默吞掉 401 错误。" }] },
+    },
+    {
+      type: "tool/call",
+      seq: 3,
+      time: t0 + 200,
+      data: { turn: 1, step: 1, callId: "c1", name: "edit_file", arguments: JSON.stringify({ path: "src/auth/token.ts" }) },
+    },
+    {
+      type: "assistant/message",
+      seq: 4,
+      time: t0 + 300,
+      surfaceOp: "append",
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          id: "m2",
+          role: "assistant",
+          source: { kind: "model", provider: "deepseek", model: "deepseek-chat" },
+          content: [{ type: "text", text: "已完成 src/auth/token.ts 并发刷新锁实现。\n是否需要顺便补充 refresh 失败后的重试退避策略？" }],
+        },
+        stream: [],
+        usage: { inputTokens: 1200, outputTokens: 350, cacheReadTokens: 400 },
+      },
+    },
+    { type: "turn/end", seq: 5, time: t0 + 400, data: { turn: 1, reason: { kind: "completed" } } },
+
+    // Turn 2: side branch detour
+    { type: "turn/start", seq: 6, time: t0 + 1000, data: { turn: 2 } },
+    {
+      type: "user/message",
+      seq: 7,
+      time: t0 + 1010,
+      surfaceOp: "append",
+      data: { id: "m3", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "顺便问一下 macOS 和 Windows 下怎么临时设置 HTTP_PROXY 环境变量？" }] },
+    },
+    {
+      type: "assistant/message",
+      seq: 8,
+      time: t0 + 1100,
+      surfaceOp: "append",
+      data: {
+        turn: 2,
+        step: 1,
+        message: {
+          id: "m4",
+          role: "assistant",
+          source: { kind: "model", provider: "deepseek", model: "deepseek-chat" },
+          content: [{ type: "text", text: "macOS 用 `export HTTP_PROXY=...`，PowerShell 用 `$env:HTTP_PROXY=...`。" }],
+        },
+        stream: [],
+      },
+    },
+    { type: "turn/end", seq: 9, time: t0 + 1200, data: { turn: 2, reason: { kind: "completed" } } },
+
+    // Turn 3: main line with tool error & hard constraint
+    { type: "turn/start", seq: 10, time: t0 + 2000, data: { turn: 3 } },
+    {
+      type: "user/message",
+      seq: 11,
+      time: t0 + 2010,
+      surfaceOp: "append",
+      data: { id: "m5", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "给 src/auth/token.ts 加上单元测试，而且必须保证多标签页 BroadcastChannel 同步登出不能丢。" }] },
+    },
+    {
+      type: "tool/call",
+      seq: 12,
+      time: t0 + 2100,
+      data: { turn: 3, step: 1, callId: "c2", name: "run_command", arguments: JSON.stringify({ command: "pnpm test" }) },
+    },
+    {
+      type: "tool/result",
+      seq: 13,
+      time: t0 + 2200,
+      surfaceOp: "append",
+      data: {
+        turn: 3,
+        step: 1,
+        message: { id: "m6", role: "tool", source: { kind: "tool", callId: "c2" }, toolCallId: "c2", isError: true, content: [{ type: "text", text: "Vitest failed: BroadcastChannel is not defined" }] },
+        error: { name: "ExecError", code: "EXIT_1", reason: "BroadcastChannel mock missing" },
+      },
+    },
+    {
+      type: "assistant/message",
+      seq: 14,
+      time: t0 + 2300,
+      surfaceOp: "append",
+      data: {
+        turn: 3,
+        step: 1,
+        message: {
+          id: "m7",
+          role: "assistant",
+          source: { kind: "model", provider: "deepseek", model: "deepseek-chat" },
+          content: [{ type: "text", text: "测试跑挂了，原因是 jsdom 缺少 BroadcastChannel mock。待确认是否改为在 setup.ts 全局 stub。" }],
+        },
+        stream: [],
+      },
+    },
+    { type: "turn/end", seq: 15, time: t0 + 2400, data: { turn: 3, reason: { kind: "completed" } } },
+
+    // Compaction event shadowing seq 2..14
+    { type: "compaction/start", seq: 16, time: t0 + 3000, data: { compactionId: "cmp-1", turn: null } },
+    {
+      type: "compaction/summary",
+      seq: 17,
+      time: t0 + 3100,
+      data: {
+        compactionId: "cmp-1",
+        summary: [{ type: "text", text: "目前正在重构 src/auth/token.ts 的刷新并发锁，单元测试尚未完全通过。" }],
+        shadowedRange: { start: 2, end: 14 },
+        shadowedSeqs: [2, 4, 7, 8, 11, 13, 14],
+        shadowedTokenCount: 42800,
+        provider: "deepseek",
+        model: "deepseek-chat",
+      },
+    },
+    {
+      type: "user/message",
+      seq: 18,
+      time: t0 + 3101,
+      surfaceOp: { op: "replace", startSeq: 2, endSeq: 14 },
+      data: { id: "m-cmp", role: "user", source: { kind: "compaction" }, content: [{ type: "text", text: "目前正在重构 src/auth/token.ts 的刷新并发锁，单元测试尚未完全通过。" }] },
+    },
+    { type: "compaction/end", seq: 19, time: t0 + 3102, data: { compactionId: "cmp-1", turn: null } },
+
+    // Turn 4: continuation after compaction
+    { type: "turn/start", seq: 20, time: t0 + 4000, data: { turn: 4 } },
+    {
+      type: "user/message",
+      seq: 21,
+      time: t0 + 4010,
+      surfaceOp: "append",
+      data: { id: "m8", role: "user", source: { kind: "user" }, content: [{ type: "text", text: "继续修复 token.ts 的测试失败问题" }] },
+    },
+    {
+      type: "assistant/message",
+      seq: 22,
+      time: t0 + 4100,
+      surfaceOp: "append",
+      data: {
+        turn: 4,
+        step: 1,
+        message: {
+          id: "m9",
+          role: "assistant",
+          source: { kind: "model", provider: "deepseek", model: "deepseek-chat" },
+          content: [{ type: "text", text: "已修复 token.ts 单元测试并全部通过。" }],
+        },
+        stream: [],
+      },
+    },
+    { type: "turn/end", seq: 23, time: t0 + 4200, data: { turn: 4, reason: { kind: "completed" } } },
+  ];
+}
+
+test("cross-OS path helpers handle both POSIX (macOS/Linux) and Windows paths identically", () => {
+  assert.equal(crossBaseName("/Users/alice/projects/my-app/"), "my-app");
+  assert.equal(crossDirName("/Users/alice/projects/my-app/src/index.ts"), "src");
+  assert.equal(crossBaseName("E:\\Workspace\\AuthApp\\"), "AuthApp");
+  assert.equal(crossDirName("E:\\Workspace\\AuthApp\\src\\token.ts"), "src");
+});
+
+test("extractor parses turns, skips compaction replacement, separates main/side, and flags missed hints", () => {
+  const timeline = extractSessionTimeline({
+    header: { id: "session-demo-1", cwd: "/Users/dev/auth-service", createdAt: 1764000000000 },
+    events: makeSyntheticSessionEvents(),
+  });
+
+  assert.equal(timeline.turns.length, 4);
+  assert.equal(timeline.compactions.length, 1);
+  assert.deepEqual(timeline.compactions[0].coveredTurns, [1, 2, 3]);
+  assert.equal(timeline.compactions[0].afterTurn, 3);
+  assert.ok(timeline.compactions[0].localMissedHints.some((h) => h.turn === 2));
+
+  const { nodes } = buildMergedTreeNodes(timeline);
+  assert.equal(nodes[0].branch, "main");
+  assert.equal(nodes[1].branch, "side");
+  assert.equal(nodes[1].parentTurn, 1);
+  assert.equal(nodes[2].branch, "main");
+  assert.ok(nodes[2].openIssues.length >= 1);
+  assert.equal(nodes[3].branch, "main");
+});
+
+test("extractJsonPayload parses raw JSON, fenced JSON, and commentary-wrapped JSON", () => {
+  assert.deepEqual(extractJsonPayload('{"a":1}'), { a: 1 });
+  assert.deepEqual(extractJsonPayload('结果如下：\n```json\n{"nodes":[{"turn":1}]}\n```'), { nodes: [{ turn: 1 }] });
+  assert.deepEqual(extractJsonPayload('Prefix {"ok": true, "items": [1, 2]} suffix'), { ok: true, items: [1, 2] });
+});
+
+test("IntentTreeRuntime handles sidecar LLM analysis, compaction audit, persistence fallback, and HTTP API", async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-test-"));
+  try {
+    const store = new IntentTreeStore(tmpDir);
+    let callCount = 0;
+
+    const mockLlm = {
+      listProviders: () => [{ id: "deepseek", name: "DeepSeek" }],
+      listModels: async () => [{ provider: "deepseek", id: "deepseek-chat", name: "DeepSeek Chat" }],
+      stream: async function* (opts) {
+        callCount += 1;
+        let replyObj;
+        if (opts.system.includes("保真度审计")) {
+          replyObj = {
+            fidelityScore: 62,
+            summaryDigest: "保留了刷新并发锁目标，但遗漏了禁止静默吞 401 和多标签页 BroadcastChannel 登出要求。",
+            keptPoints: ["重构 src/auth/token.ts 并发刷新锁"],
+            lostRequirements: [
+              {
+                turn: 3,
+                requirement: "必须保证多标签页 BroadcastChannel 同步登出不能丢",
+                severity: "high",
+                recallPrompt: "请恢复 Turn #3 硬性要求：必须保留多标签页 BroadcastChannel 同步登出机制。",
+              },
+            ],
+            distortionWarnings: ["压缩摘要未提及 401 错误禁止静默吞掉的约束"],
+          };
+        } else {
+          replyObj = {
+            updatedMainlineGoal: "重构 auth-service 的 token.ts 并发刷新与多标签页登出机制",
+            nodes: [
+              { turn: 1, branch: "main", relevance: 96, parentTurn: null, branchTopic: "主线推进", title: "重构 token 并发刷新锁", userTask: "重构 token.ts 刷新逻辑，加并发锁且禁止静默吞 401", didWhat: "完成并发刷新锁，提出是否加退避重试", status: "done", completion: 95, openIssues: ["待确认是否补充失败重试退避"], mainlineRelation: "奠定主线重构核心" },
+              { turn: 2, branch: "side", relevance: 22, parentTurn: 1, branchTopic: "环境配置", title: "询问跨平台代理变量", userTask: "询问 macOS/Windows 临时设置 HTTP_PROXY 方法", didWhat: "给出 export 与 $env 命令", status: "exploring", completion: 100, openIssues: [], mainlineRelation: "与主线无关的环境问答" },
+              { turn: 3, branch: "main", relevance: 94, parentTurn: 1, branchTopic: "主线推进", title: "补充单测与 BroadcastChannel 约束", userTask: "补充单测并要求保留 BroadcastChannel 同步登出", didWhat: "测试因缺少 BroadcastChannel mock 失败", status: "blocked", completion: 45, openIssues: ["jsdom 缺少 BroadcastChannel mock"], mainlineRelation: "主线测试验证与硬约束" },
+              { turn: 4, branch: "main", relevance: 92, parentTurn: 3, branchTopic: "主线推进", title: "修复单测失败", userTask: "继续修复 token.ts 测试失败", didWhat: "测试全部通过", status: "done", completion: 100, openIssues: [], mainlineRelation: "完成主线测试闭环" },
+            ],
+          };
+        }
+        yield { type: "text-delta", index: 0, text: JSON.stringify(replyObj) };
+        yield { type: "finish", reason: { kind: "stop" } };
+      },
+    };
+
+    const route = await resolveSidecarModel(mockLlm, { turns: [] }, {});
+    assert.deepEqual(route, { provider: "deepseek", model: "deepseek-chat" });
+
+    // Also verifies fallback to sessionPersistence when sessionQuery is absent
+    const runtime = createIntentTreeRuntime({
+      store,
+      getLlm: () => mockLlm,
+      getSessions: () => ({ list: () => [], get: () => undefined }),
+      getSessionQuery: () => undefined,
+      getSessionPersistence: () => ({
+        list: async () => [{ header: { id: "session-demo-1", cwd: "/Users/dev/auth-service", createdAt: 1764000000000 }, eventCount: 24 }],
+        open: async () => ({
+          meta: { id: "session-demo-1", cwd: "/Users/dev/auth-service", createdAt: 1764000000000 },
+          read: async () => ({ events: makeSyntheticSessionEvents() }),
+          close: async () => {},
+        }),
+      }),
+    });
+
+    const { tree, timeline } = await runtime.getSessionTree("session-demo-1");
+    assert.equal(tree.stats.totalTurns, 4);
+
+    const startRes = await runtime.analyzer.startAnalysis({ sessionId: "session-demo-1", timeline, currentTree: tree, mode: "missing" });
+    assert.equal(startRes.started, true);
+
+    for (let i = 0; i < 40; i += 1) {
+      if (!runtime.analyzer.getStatus("session-demo-1").running) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(runtime.analyzer.getStatus("session-demo-1").phase, "done");
+    assert.equal(callCount, 2);
+
+    const { tree: afterTree } = await runtime.getSessionTree("session-demo-1");
+    assert.equal(afterTree.stats.llmTurns, 4);
+    assert.equal(afterTree.compactions[0].audit.fidelityScore, 62);
+
+    const fakeReq = Object.assign(Readable.from([]), { method: "GET", url: "/dsh-intent-tree/health", headers: { host: "127.0.0.1:3080" } });
+    let resStatus = 0;
+    let resBody = "";
+    await runtime.handleHttp(fakeReq, { writeHead(s) { resStatus = s; }, end(b) { resBody = String(b || ""); } });
+    assert.equal(resStatus, 200);
+    assert.equal(JSON.parse(resBody).plugin, "dsh-intent-tree");
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("client.js detects Web vs Windows Desktop vs macOS Desktop safely and lays out 100 turns without collisions", () => {
+  const code = fs.readFileSync(new URL("../client.js", import.meta.url), "utf8");
+
+  function loadClientInEnv({ userAgent, platform, port }) {
+    let loadedSpec = null;
+    const sandbox = {
+      navigator: { userAgent, platform },
+      location: { origin: `http://127.0.0.1:${port}`, port: String(port), pathname: "/", hash: "" },
+      window: {
+        __ModuleLoader__: { load(spec) { loadedSpec = spec; } },
+        location: { origin: `http://127.0.0.1:${port}`, port: String(port), pathname: "/", hash: "" },
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      console, URL, setTimeout, clearTimeout, setInterval, clearInterval,
+    };
+    vm.runInNewContext(code, sandbox, { filename: "client.js" });
+    const mockReact = {
+      createElement: () => null, Fragment: Symbol("Fragment"),
+      useState: (v) => [typeof v === "function" ? v() : v, () => {}],
+      useEffect: () => {}, useCallback: (fn) => fn, useRef: (v) => ({ current: v }), useMemo: (fn) => fn(),
+    };
+    return loadedSpec.factory((id) => {
+      if (id === "react") return mockReact;
+      throw new Error("unexpected require: " + id);
+    });
+  }
+
+  const macDesktop = loadClientInEnv({ userAgent: "Mozilla/5.0 Macintosh Electron/33.0", platform: "MacIntel", port: 43120 });
+  assert.equal(macDesktop.__test.detectSurfaceInfo().isMac, true);
+  assert.equal(macDesktop.__test.detectSurfaceInfo().isElectron, true);
+  assert.equal(macDesktop.__test.detectSurfaceInfo().safeTopPx, 42);
+  assert.equal(macDesktop.__test.detectSurfaceInfo().shortcutLabel, "⌥⇧T");
+
+  const webBrowser = loadClientInEnv({ userAgent: "Mozilla/5.0 Chrome/130.0", platform: "Win32", port: 3080 });
+  assert.equal(webBrowser.__test.detectSurfaceInfo().isElectron, false);
+  assert.equal(webBrowser.__test.detectSurfaceInfo().safeTopPx, 10);
+
+  const registeredSlots = [];
+  webBrowser.apply({
+    inject() {},
+    slots: {
+      inject(slotName, fn) { fn(); },
+      register(meta) { registeredSlots.push(meta.name + ":" + meta.id); return () => {}; },
+    },
+  });
+  assert.ok(registeredSlots.includes("shell.overlay:dsh-intent-tree-overlay"));
+  assert.ok(registeredSlots.includes("conversation.view:intent-tree"));
+  assert.ok(registeredSlots.includes("conversation.input.right:dsh-intent-tree-trigger"));
+
+  const nodes = [];
+  let lastMain = null;
+  for (let i = 1; i <= 100; i += 1) {
+    const isSide = i % 4 === 0;
+    nodes.push({
+      turn: i, branch: isSide ? "side" : "main", relevance: isSide ? 30 : 88,
+      parentTurn: lastMain, branchTopic: isSide ? "支线" + (i % 5) : "主线推进",
+      title: `任务 #${i}`, userTask: `指令 ${i}`, didWhat: `产出 ${i}`,
+      status: "done", completion: 100, openIssues: [],
+    });
+    if (!isSide) lastMain = i;
+  }
+  const compactions = [20, 40, 60, 80, 95].map((afterTurn, idx) => ({
+    compactionId: "c-" + idx, index: idx + 1, summaryIndex: idx + 1, kind: "summary",
+    afterTurn, coveredTurns: [afterTurn - 10, afterTurn], coveredTurnRange: { from: afterTurn - 10, to: afterTurn },
+    shadowedTokenCount: 55000, summaryText: "summary " + idx,
+  }));
+
+  const layout = webBrowser.__test.computeWorkflowLayout(nodes, compactions, false);
+  assert.equal(layout.items.length, 105);
+  for (let i = 0; i < layout.items.length; i += 1) {
+    for (let j = i + 1; j < layout.items.length; j += 1) {
+      const a = layout.items[i], b = layout.items[j];
+      const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlap, false);
+    }
+  }
+});

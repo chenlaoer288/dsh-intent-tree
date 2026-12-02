@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+*.log
+_smoke_*
+.DS_Store
+Thumbs.db
