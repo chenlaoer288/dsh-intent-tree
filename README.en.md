@@ -8,7 +8,7 @@
 
 *Turn 100+ turn coding/research sessions into an interactive Mainline vs. Side-Branch summary tree, audit every context compaction for lost user requirements, and quote-inject node summaries straight back into your active chat.*
 
-[简体中文](./README.md) · [Quick Install](#-quick-install) · [Previews](#-previews) · [Compatibility](#-compatibility-matrix)
+[简体中文](./README.md) · [Quick Install](#-quick-install) · [Previews](#-previews) · [Compatibility](#-compatibility-matrix) · [Changelog](./CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)

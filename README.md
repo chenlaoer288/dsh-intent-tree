@@ -8,7 +8,7 @@
 
 *把 100+ 轮长对话自动梳理为主/支线结构化概括树，透视每一次压缩摘要与遗漏原意，支持可拖动调透明悬浮窗与一键引用释放。*
 
-[English](./README.en.md) · [快速安装](#-快速安装) · [功能演示](#-界面预览) · [平台与版本适配](#-平台与版本适配矩阵) · [常见问题](#-使用与发布注意事项)
+[English](./README.en.md) · [快速安装](#-快速安装) · [功能演示](#-界面预览) · [平台与版本适配](#-平台与版本适配矩阵) · [更新日志](./CHANGELOG.md) · [常见问题](#-使用与发布注意事项)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
