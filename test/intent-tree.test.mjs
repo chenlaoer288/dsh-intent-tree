@@ -382,3 +382,51 @@ test("client.js detects Web vs Windows Desktop vs macOS Desktop safely and lays 
     }
   }
 });
+
+test("runtime hot cache avoids redundant session reads and invalidates cleanly on seq/event/force", async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-cache-"));
+  try {
+    const store = new IntentTreeStore(tmpDir);
+    let readCount = 0;
+    let liveSeq = 23;
+    const runtime = createIntentTreeRuntime({
+      store,
+      getLlm: () => null,
+      getSessions: () => ({
+        list: () => [],
+        get: (id) => (id === "session-demo-1" ? { id, seq: liveSeq } : undefined),
+      }),
+      getSessionQuery: () => ({
+        readSession: async () => {
+          readCount += 1;
+          return { header: { id: "session-demo-1", cwd: "/Users/dev/auth-service", createdAt: 1764000000000 }, events: makeSyntheticSessionEvents() };
+        },
+      }),
+    });
+
+    const r1 = await runtime.getSessionTree("session-demo-1");
+    assert.equal(readCount, 1);
+    assert.equal(r1.fromCache, undefined);
+
+    // Second call with identical live seq must hit RAM cache (0 re-reads!)
+    const r2 = await runtime.getSessionTree("session-demo-1");
+    assert.equal(readCount, 1);
+    assert.equal(r2.fromCache, true);
+
+    // Explicit force bypasses cache
+    await runtime.getSessionTree("session-demo-1", { force: true });
+    assert.equal(readCount, 2);
+
+    // Advancing live seq automatically invalidates cache
+    liveSeq = 28;
+    await runtime.getSessionTree("session-demo-1");
+    assert.equal(readCount, 3);
+
+    // Event-based manual invalidation also triggers fresh read
+    runtime.invalidateSession("session-demo-1");
+    await runtime.getSessionTree("session-demo-1");
+    assert.equal(readCount, 4);
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});

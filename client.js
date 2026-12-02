@@ -99,6 +99,25 @@
         };
         const overlayListeners = new Set();
 
+        /* ── Persistent Client Memory Caches (survive overlay collapse/reopen & tab switches) ── */
+        const CLIENT_CACHE_MAX = 24;
+        const clientTreeCache = new Map(); // sessionId -> { tree, fetchedAt }
+        const clientViewCache = new Map(); // sessionId -> { pan, zoom, selectedItem, filter, viewMode }
+        let clientMetaCache = { health: null, sessions: [], fetchedAt: 0 };
+
+        function putClientTreeCache(sid, rawTree) {
+          if (!sid || !rawTree) return null;
+          const processed = reclassifyHeuristicTreeIfNeeded(rawTree);
+          if (clientTreeCache.has(sid)) clientTreeCache.delete(sid);
+          clientTreeCache.set(sid, { tree: processed, fetchedAt: Date.now() });
+          while (clientTreeCache.size > CLIENT_CACHE_MAX) {
+            const oldest = clientTreeCache.keys().next().value;
+            if (oldest === undefined) break;
+            clientTreeCache.delete(oldest);
+          }
+          return processed;
+        }
+
         function setOverlay(patch) {
           overlayState = Object.assign({}, overlayState, typeof patch === "function" ? patch(overlayState) : patch);
           saveUiPrefs(overlayState);
@@ -1398,36 +1417,63 @@
           useInjectCss();
           const ov = useOverlayState();
 
-          const [activeSid, setActiveSid] = useState(() => propSessionId || getActiveSessionId());
-          const [viewSid, setViewSid] = useState(() => propSessionId || getActiveSessionId());
+          const initialSid = propSessionId || getActiveSessionId();
+          const initialCachedTree = initialSid ? clientTreeCache.get(initialSid)?.tree || null : null;
+          const initialView = initialSid ? clientViewCache.get(initialSid) || null : null;
+
+          const [activeSid, setActiveSid] = useState(() => initialSid);
+          const [viewSid, setViewSid] = useState(() => initialSid);
           const [pinnedExternal, setPinnedExternal] = useState(false);
 
-          const [sessions, setSessions] = useState([]);
-          const [health, setHealth] = useState(null);
-          const [tree, setTree] = useState(null);
+          const [sessions, setSessions] = useState(() =>
+            clientMetaCache.sessions.length > 0
+              ? mergeSessionLists(clientMetaCache.sessions, initialSid)
+              : mergeSessionLists([], initialSid)
+          );
+          const [health, setHealth] = useState(() => clientMetaCache.health);
+          const [tree, setTree] = useState(() => initialCachedTree);
           const [loading, setLoading] = useState(false);
           const [error, setError] = useState("");
 
-          const [selectedItem, setSelectedItem] = useState(null); // { kind: 'node', turn } | { kind: 'compaction', compactionId }
+          const [selectedItem, setSelectedItem] = useState(() => initialView?.selectedItem || null); // { kind: 'node', turn } | { kind: 'compaction', compactionId }
           const [checkedTurns, setCheckedTurns] = useState({});
-          const [filter, setFilter] = useState("all"); // all | main | side | open | compact
+          const [filter, setFilter] = useState(() => initialView?.filter || "all"); // all | main | side | open | compact
           const [search, setSearch] = useState("");
-          const [viewMode, setViewMode] = useState("graph"); // graph | list
-          const [showPrunes, setShowPrunes] = useState(false);
+          const [viewMode, setViewMode] = useState(() => initialView?.viewMode || "graph"); // graph | list
+          const [showPrunes, setShowPrunes] = useState(() => Boolean(clientMetaCache.health?.settings?.showPruneMarkers));
 
           const [editingGoal, setEditingGoal] = useState(false);
           const [goalDraft, setGoalDraft] = useState("");
 
-          const [selectedModelKey, setSelectedModelKey] = useState("");
-          const [autoAnalyze, setAutoAnalyze] = useState(false);
-          const [analysisStatus, setAnalysisStatus] = useState({ running: false, phase: "idle", done: 0, total: 0 });
+          const [selectedModelKey, setSelectedModelKey] = useState(() => {
+            const st = clientMetaCache.health?.settings;
+            return st && st.provider && st.model ? st.provider + "::" + st.model : "";
+          });
+          const [autoAnalyze, setAutoAnalyze] = useState(() => Boolean(clientMetaCache.health?.settings?.autoAnalyze));
+          const [analysisStatus, setAnalysisStatus] = useState(() =>
+            initialCachedTree?.analysisStatus || { running: false, phase: "idle", done: 0, total: 0 }
+          );
 
-          // Canvas pan & zoom
+          // Canvas pan & zoom (restored from per-session view cache on reopen!)
           const canvasRef = useRef(null);
-          const [pan, setPan] = useState({ x: 20, y: 14 });
-          const [zoom, setZoom] = useState(0.92);
+          const [pan, setPan] = useState(() => initialView?.pan || { x: 20, y: 14 });
+          const [zoom, setZoom] = useState(() => typeof initialView?.zoom === "number" ? initialView.zoom : 0.92);
           const [panning, setPanning] = useState(false);
           const panStartRef = useRef(null);
+
+          // Persist viewport & selection per session so collapsing/reopening restores exact view
+          const positionedRef = useRef(Boolean(initialView?.positioned));
+          useEffect(() => {
+            if (!viewSid) return;
+            clientViewCache.set(viewSid, {
+              pan,
+              zoom,
+              selectedItem,
+              filter,
+              viewMode,
+              positioned: positionedRef.current,
+            });
+          }, [viewSid, pan, zoom, selectedItem, filter, viewMode]);
 
           // Follow current DSH session automatically unless user manually chose another session
           useEffect(() => {
@@ -1461,10 +1507,13 @@
                 setShowPrunes(Boolean(hData.settings.showPruneMarkers));
                 if (hData.settings.provider && hData.settings.model) {
                   setSelectedModelKey(hData.settings.provider + "::" + hData.settings.model);
+                } else {
+                  setSelectedModelKey("");
                 }
               }
               const apiList = Array.isArray(sData?.sessions) ? sData.sessions : [];
               const merged = mergeSessionLists(apiList, getActiveSessionId());
+              clientMetaCache = { health: hData, sessions: merged, fetchedAt: Date.now() };
               setSessions(merged);
               if (!viewSid && merged.length > 0) {
                 setViewSid(merged[0].sessionId);
@@ -1493,19 +1542,23 @@
           }, []);
 
           useEffect(() => {
-            refreshMeta();
+            if (!clientMetaCache.health || Date.now() - clientMetaCache.fetchedAt > 15000) {
+              refreshMeta();
+            }
           }, []);
 
-          // Load tree for viewSid
-          const loadTree = useCallback(async (sid, silent) => {
+          // Load tree for viewSid (uses instant cache & non-blocking silent refresh)
+          const loadTree = useCallback(async (sid, silent, force) => {
             if (!sid) return;
             if (!silent) setLoading(true);
             setError("");
             try {
-              const data = await apiJson("/tree?sessionId=" + encodeURIComponent(sid));
+              const url = "/tree?sessionId=" + encodeURIComponent(sid) + (force ? "&force=1" : "");
+              const data = await apiJson(url);
               if (data && data.tree) {
-                setTree(reclassifyHeuristicTreeIfNeeded(data.tree));
-                if (data.tree.analysisStatus) setAnalysisStatus(data.tree.analysisStatus);
+                const nextTree = putClientTreeCache(sid, data.tree);
+                setTree(nextTree);
+                if (nextTree?.analysisStatus) setAnalysisStatus(nextTree.analysisStatus);
               }
             } catch (e) {
               setError(String(e?.message || e));
@@ -1517,8 +1570,31 @@
           useEffect(() => {
             if (!viewSid) return;
             setCheckedTurns({});
-            setSelectedItem(null);
-            loadTree(viewSid, false);
+            const cachedEntry = clientTreeCache.get(viewSid);
+            const savedView = clientViewCache.get(viewSid);
+            if (savedView) {
+              positionedRef.current = Boolean(savedView.positioned);
+              setPan(savedView.pan || { x: 20, y: 14 });
+              setZoom(typeof savedView.zoom === "number" ? savedView.zoom : 0.92);
+              setSelectedItem(savedView.selectedItem || null);
+              setFilter(savedView.filter || "all");
+              setViewMode(savedView.viewMode || "graph");
+            } else {
+              positionedRef.current = false;
+              setSelectedItem(null);
+            }
+            if (cachedEntry && cachedEntry.tree) {
+              // Instant 0ms render from browser cache — zero loading flash!
+              setTree(cachedEntry.tree);
+              if (cachedEntry.tree.analysisStatus) setAnalysisStatus(cachedEntry.tree.analysisStatus);
+              // Background silent revalidation only if older than 4s
+              if (Date.now() - cachedEntry.fetchedAt > 4000) {
+                loadTree(viewSid, true, false);
+              }
+            } else {
+              setTree(null);
+              loadTree(viewSid, false, false);
+            }
           }, [viewSid, loadTree]);
 
           // Poll progress while sidecar LLM is running
@@ -1598,6 +1674,7 @@
             const worldX = (ax - cur.x) / cur.zoom;
             const worldY = (ay - cur.y) / cur.zoom;
             const nextPan = clampPan(ax - worldX * nextZoom, ay - worldY * nextZoom, nextZoom);
+            positionedRef.current = true;
             viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: nextZoom };
             setZoom(nextZoom);
             setPan(nextPan);
@@ -1615,16 +1692,19 @@
             const vw = box.clientWidth || 720;
             const targetX = Math.min(24, vw - (rightmost.x + rightmost.w + 48) * z);
             const nextPan = { x: targetX, y: 14 };
+            positionedRef.current = true;
             viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: z };
             setPan(nextPan);
           }, [layout.items]);
 
-          // Auto-jump to latest turn when first opening a long session
-          const lastAutoFocusedSidRef = useRef("");
+          // Auto-jump to latest turn ONLY on the very first open of a session (preserve user pan/zoom on reopen!)
+          const lastAutoFocusedSidRef = useRef(initialView?.positioned ? initialSid : "");
           useEffect(() => {
             if (tree && tree.sessionId && tree.sessionId !== lastAutoFocusedSidRef.current && layout.items.length > 0) {
               lastAutoFocusedSidRef.current = tree.sessionId;
-              setTimeout(() => focusLatest(), 40);
+              if (!positionedRef.current) {
+                setTimeout(() => focusLatest(), 40);
+              }
             }
           }, [tree, layout.items.length, focusLatest]);
 
@@ -1685,6 +1765,9 @@
               if (resp?.settings) {
                 setAutoAnalyze(Boolean(resp.settings.autoAnalyze));
                 setShowPrunes(Boolean(resp.settings.showPruneMarkers));
+                if (clientMetaCache.health) {
+                  clientMetaCache.health = Object.assign({}, clientMetaCache.health, { settings: resp.settings });
+                }
               }
             } catch { /* ignore */ }
           }, []);
@@ -1698,7 +1781,7 @@
                 body: JSON.stringify(Object.assign({ sessionId: viewSid }, patch)),
               });
               if (resp?.tree) {
-                setTree(resp.tree);
+                setTree(putClientTreeCache(viewSid, resp.tree));
                 showToast("已更新节点", "ok");
               }
             } catch (e) {
@@ -1748,6 +1831,7 @@
             if (!panning) return;
             const onMove = (e) => {
               if (!panStartRef.current) return;
+              positionedRef.current = true;
               setPan({
                 x: panStartRef.current.px + (e.clientX - panStartRef.current.mx),
                 y: panStartRef.current.py + (e.clientY - panStartRef.current.my),
@@ -1772,6 +1856,7 @@
               const factor = e.deltaY > 0 ? 0.9 : 1.11;
               zoomAt(viewStateRef.current.zoom * factor, ax, ay);
             } else {
+              positionedRef.current = true;
               const deltaX = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? 0 : e.deltaY * 0.8);
               const deltaY = e.shiftKey ? e.deltaY * 0.8 : 0;
               setPan((p) => clampPan(p.x - deltaX, p.y - deltaY, viewStateRef.current.zoom));
@@ -1831,7 +1916,7 @@
               className: "dit-select",
               style: { maxWidth: 165 },
               value: selectedModelKey,
-              title: "选择独立旁路子代理模型（不污染当前会话上下文）",
+              title: "仅用于本插件后台提炼概括与审计压缩（完全独立于 DSH 主对话和系统子代理，不会影响正常使用）",
               onChange: (e) => {
                 const val = e.target.value;
                 setSelectedModelKey(val);
@@ -1839,7 +1924,7 @@
                 saveSettings({ provider: parts[0] || "", model: parts.slice(1).join("::") || "" });
               },
             },
-              h("option", { value: "" }, "旁路模型：自动优选"),
+              h("option", { value: "" }, "提炼模型：自动优选"),
               models.map((m) => h("option", { key: m.provider + "::" + m.model, value: m.provider + "::" + m.model },
                 `${m.providerName} / ${m.modelName}`
               ))
@@ -1852,24 +1937,24 @@
                   h("button", {
                     type: "button",
                     className: "dit-btn primary",
-                    title: "用独立旁路子代理提炼尚未总结的轮次与压缩点（增量不重复）",
+                    title: "用左侧选定的独立旁路模型逐批提炼尚未总结的轮次与压缩点（增量不重复，不污染主会话）",
                     onClick: () => triggerAnalyze("missing"),
                   }, stats.llmTurns < stats.totalTurns
-                    ? `子代理提炼 (${stats.totalTurns - stats.llmTurns}待析)`
-                    : "子代理增量同步"
+                    ? `提炼摘要 (${stats.totalTurns - stats.llmTurns}待析)`
+                    : "增量提炼"
                   ),
                   stats.summaryCompactions > 0
                     ? h("button", {
                         type: "button",
                         className: "dit-btn warn",
-                        title: "让旁路子代理逐一比对压缩摘要与被覆盖轮次的原始需求，揪出被遗漏的原意",
+                        title: "用左侧提炼模型逐一比对压缩摘要与被覆盖轮次的原始需求，揪出被遗漏的原意",
                         onClick: () => triggerAnalyze("compactions"),
                       }, `审计压缩 (${stats.summaryCompactions})`)
                     : null
                 ),
             h("label", {
               style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", cursor: "pointer" },
-              title: "开启后每当新轮次结束或发生压缩，后台自动旁路总结",
+              title: "仅控制是否自动触发：开启后主会话每结束一轮或发生压缩时，后台自动用左侧提炼模型增量总结（不会改动主会话或系统子代理设置）",
             },
               h("input", {
                 type: "checkbox",
@@ -1880,14 +1965,14 @@
                   saveSettings({ autoAnalyze: v });
                 },
               }),
-              "自动旁路"
+              "自动提炼"
             ),
             h("button", {
               type: "button",
               className: "dit-btn",
-              title: "刷新最新会话记录",
-              onClick: () => { loadTree(viewSid, false); refreshMeta(); },
-            }, loading ? "…" : "刷新"),
+              title: "强制重新读取最新会话记录（不清空当前画布）",
+              onClick: () => { loadTree(viewSid, Boolean(tree), true); refreshMeta(); },
+            }, loading ? "刷新中…" : "刷新"),
 
             // Right side: layout mode switches when inside floating overlay
             h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 } },
@@ -2527,24 +2612,43 @@
           const [miniStat, setMiniStat] = useState({ turns: 0, compactions: 0, running: false });
           const dragRef = useRef(null);
 
-          // Lightweight periodic badge refresh when collapsed
+          // Lightweight badge refresh & instant-open cache pre-warm when collapsed
           useEffect(() => {
             let alive = true;
-            const poll = async () => {
+            let lastSid = "";
+            let lastFetchAt = 0;
+            const poll = async (forceNow) => {
+              if (!alive) return;
               const sid = getActiveSessionId();
-              if (!sid || !alive) return;
+              if (!sid) return;
+              const cachedNow = clientTreeCache.get(sid)?.tree;
+              if (cachedNow) {
+                setMiniStat({
+                  turns: cachedNow.stats?.totalTurns || 0,
+                  compactions: cachedNow.stats?.summaryCompactions || 0,
+                  running: Boolean(cachedNow.analysisStatus?.running),
+                });
+              }
+              if (overlayState.open) return;
+              if (typeof document !== "undefined" && document.hidden) return;
+              const sidChanged = sid !== lastSid;
+              if (!forceNow && !sidChanged && Date.now() - lastFetchAt < 12000) return;
+              lastSid = sid;
+              lastFetchAt = Date.now();
               try {
                 const data = await apiJson("/tree?sessionId=" + encodeURIComponent(sid));
                 if (!alive || !data?.tree) return;
+                const cached = putClientTreeCache(sid, data.tree);
+                const st = cached?.stats || data.tree.stats || {};
                 setMiniStat({
-                  turns: data.tree.stats?.totalTurns || 0,
-                  compactions: data.tree.stats?.summaryCompactions || 0,
+                  turns: st.totalTurns || 0,
+                  compactions: st.summaryCompactions || 0,
                   running: Boolean(data.tree.analysisStatus?.running),
                 });
               } catch { /* ignore */ }
             };
-            poll();
-            const iv = setInterval(poll, 7000);
+            poll(true);
+            const iv = setInterval(() => poll(false), 2500);
             return () => { alive = false; clearInterval(iv); };
           }, []);
 
