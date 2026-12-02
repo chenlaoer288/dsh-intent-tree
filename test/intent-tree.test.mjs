@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 
 import { extractSessionTimeline, buildMergedTreeNodes, crossBaseName, crossDirName } from "../lib/extractor.js";
 import { IntentTreeStore } from "../lib/store.js";
-import { extractJsonPayload, resolveSidecarModel } from "../lib/analyzer.js";
+import { extractJsonPayload, resolveSidecarModel, resolveValidReasoningEffort } from "../lib/analyzer.js";
 import { createIntentTreeRuntime } from "../lib/index.js";
 
 function makeSyntheticSessionEvents(cwd = "/Users/dev/auth-service") {
@@ -426,6 +426,70 @@ test("runtime hot cache avoids redundant session reads and invalidates cleanly o
     runtime.invalidateSession("session-demo-1");
     await runtime.getSessionTree("session-demo-1");
     assert.equal(readCount, 4);
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("extractJsonPayload recovers loose & truncated JSON, reasoningEffort validates safely, and error log persists", async () => {
+  // 1. Trailing commas + raw newline inside string
+  const loose = '{\n  "fidelityScore": 78,\n  "summaryDigest": "第一行\n第二行",\n  "keptPoints": ["A",],\n}';
+  assert.equal(extractJsonPayload(loose).fidelityScore, 78);
+
+  // 2. Truncated mid-stream JSON (like max-tokens cutoff during compaction audit)
+  const truncated = '{"fidelityScore": 62, "summaryDigest": "摘要记录了架构", "keptPoints": ["保留核心"], "lostRequirements": [{"turn": 3, "requirement": "禁止吞401", "severity": "high"}, {"turn": 5, "requirement": "被截断到一';
+  const recovered = extractJsonPayload(truncated);
+  assert.equal(recovered.fidelityScore, 62);
+  assert.equal(recovered.keptPoints[0], "保留核心");
+  assert.ok(Array.isArray(recovered.lostRequirements) && recovered.lostRequirements.length >= 1);
+
+  // 3. reasoningEffort validation avoids UNSUPPORTED_REASONING_EFFORT
+  const mockLlm = {
+    resolveModelInfo: async (_p, m) => (
+      m === "deepseek-reasoner"
+        ? { reasoning: { efforts: [{ id: "low", name: "低" }, { id: "high", name: "高" }], defaultEffort: "low" } }
+        : {}
+    ),
+  };
+  assert.equal(await resolveValidReasoningEffort(mockLlm, "deepseek", "deepseek-reasoner", "high"), "high");
+  assert.equal(await resolveValidReasoningEffort(mockLlm, "deepseek", "deepseek-reasoner", "invalid"), undefined);
+  assert.equal(await resolveValidReasoningEffort(mockLlm, "deepseek", "deepseek-chat", "high"), undefined);
+
+  // 4. Persistent error log store + HTTP endpoints
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-err-"));
+  try {
+    const store = new IntentTreeStore(tmpDir);
+    await store.appendError({
+      sessionId: "s-1",
+      sessionTitle: "Demo",
+      phase: "审计压缩点 #2",
+      model: "deepseek/deepseek-reasoner",
+      reasoningEffort: "high",
+      finishReason: "max-tokens",
+      message: "输出达到 max-tokens 上限",
+      rawPreview: '{"fidelityScore": 62...',
+    });
+    const runtime = createIntentTreeRuntime({
+      store,
+      getLlm: () => null,
+      getSessions: () => ({ list: () => [], get: () => undefined }),
+      getSessionQuery: () => undefined,
+    });
+    let st = 0, body = "";
+    await runtime.handleHttp(
+      Object.assign(Readable.from([]), { method: "GET", url: "/dsh-intent-tree/errors", headers: { host: "127.0.0.1:3080" } }),
+      { writeHead(s) { st = s; }, end(b) { body = String(b || ""); } }
+    );
+    assert.equal(st, 200);
+    const parsed = JSON.parse(body);
+    assert.equal(parsed.errors.length, 1);
+    assert.equal(parsed.errors[0].reasoningEffort, "high");
+
+    await runtime.handleHttp(
+      Object.assign(Readable.from([]), { method: "POST", url: "/dsh-intent-tree/errors/clear", headers: { host: "127.0.0.1:3080" } }),
+      { writeHead(s) { st = s; }, end(b) { body = String(b || ""); } }
+    );
+    assert.equal(JSON.parse(body).errors.length, 0);
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }

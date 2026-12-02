@@ -1,7 +1,7 @@
 {
   "name": "dsh-intent-tree",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness 会话原意进程树与压缩点审计插件：自动将百轮长会话提炼为主/支线结构化概括树，透视压缩摘要与遗漏原意，支持可拖动调透明悬浮窗与一键引用释放。Intent & Compaction Tree plugin for DeepSeek Harness.",
+  "version": "0.1.1",
+  "description": "DeepSeek Harness 会话原意进程树与压缩点审计插件：自动将百轮长会话提炼为主/支线结构化概括树，透视压缩摘要与遗漏原意，支持独立推理强度调节、审查汇总报告、可拖动调透明悬浮窗与一键引用释放。Intent & Compaction Tree plugin for DeepSeek Harness.",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -50,9 +50,9 @@
   "dsh": {
     "id": "dsh-intent-tree",
     "name": "原意进程树",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "repo": "chenlaoer288/dsh-intent-tree",
-    "permissions": "只读会话事件流、本地缓存目录读写($DSH_HOME/data/dsh-intent-tree)、独立旁路模型调用(ctx.llm)、Web UI 悬浮窗与标签页",
+    "permissions": "只读会话事件流、本地缓存与报错日志目录读写($DSH_HOME/data/dsh-intent-tree)、独立旁路模型调用(ctx.llm)、Web UI 悬浮窗与标签页",
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
@@ -70,7 +70,7 @@
     },
     "install": {
       "preferred": "tarball",
-      "tarball": "https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.1.0/dsh-intent-tree-0.1.0.tgz",
+      "tarball": "https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.1.1/dsh-intent-tree-0.1.1.tgz",
       "git": "https://github.com/chenlaoer288/dsh-intent-tree.git"
     }
   },

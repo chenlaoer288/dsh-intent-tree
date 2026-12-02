@@ -27,11 +27,12 @@ Long-running AI agent sessions (50–200+ turns) inevitably go through multiple 
 * Tangential troubleshooting, reference lookups, and status checks mix linearly into the core project thread.
 
 **`dsh-intent-tree`** solves this without mutating or polluting your conversation:
-1. **Per-Turn Structured Summary Cards**: Each node shows *your original task*, *what was done / options produced*, *completion status*, *open issues*, and *relation to the project mainline* — not raw wall-of-text logs.
-2. **Automatic Mainline vs. Side-Branch Lanes**: Instant zero-token local TF-IDF + intent classification on open, upgradable on demand via an **independent sidecar LLM** (`ctx.llm.stream()`).
-3. **Compaction Gate & Fidelity Audit**: Embeds every `compaction/summary` event directly onto the timeline spine, shows the exact compaction summary text + covered turn range + reclaimed tokens, and lets the sidecar auditor pinpoint **dropped user requirements** with one-click recall.
-4. **Draggable, Opacity-Adjustable Floating Overlay + Native Tab**: Switch between `1/4 screen`, `Half screen`, `Free Float`, `Wide Canvas`, or the native `Intent Tree` conversation tab; drag from anywhere on the top bar; dial opacity from `30%` to `100%`.
-5. **One-Click & Batch Quote Release (Including Cross-Session)**: Select one or multiple summary nodes (even from another historical session) and inject them directly into your active composer as a native DSH Quote chip or draft block.
+1. **Per-Turn Structured Summary Cards + 0ms Dual-Layer Cache**: Each node shows *your original task*, *what was done / options produced*, *completion status*, *open issues*, and *relation to the project mainline*. Server-side event-invalidated LRU hot cache + client memory cache make reopening instant (`~3ms` hot API, `0ms` UI reopen) while preserving your exact pan/zoom position.
+2. **Automatic Mainline vs. Side-Branch Lanes + Independent Reasoning Effort**: Instant zero-token local TF-IDF + intent classification on open, upgradable on demand via an **independent sidecar LLM** (`ctx.llm.stream()`). Automatically detects each model's native DSH `reasoningEffort` levels — 100% isolated from your main chat and built-in subagents.
+3. **Compaction Gate & Fidelity Audit**: Embeds every `compaction/summary` event directly onto the timeline spine, shows the exact compaction summary text + covered turn range + reclaimed tokens, and pinpoints **dropped user requirements** with one-click recall (backed by 5-stage JSON repair + automatic truncation retry).
+4. **Unified 4-Tab Report Center & Persistent Error Logs**: Click **`📊 Report`** for a **Project Overview**, **Compaction Audit Report** (with batch recall for high-severity lost requirements), **Extraction Summary**, **Markdown Export**, and **Persistent Error Logs** (`$DSH_HOME/data/dsh-intent-tree/errors.json`).
+5. **Draggable, Opacity-Adjustable Floating Overlay + Native Tab (Mutually Exclusive)**: Switch between `1/4 screen`, `Half screen`, `Free Float`, `Wide Canvas`, or the native `Intent Tree` conversation tab (automatically hides the floating overlay while the native tab is open to prevent duplicate views); drag from anywhere on the top bar; dial opacity from `30%` to `100%`.
+6. **One-Click & Batch Quote Release (Including Cross-Session)**: Select one or multiple summary nodes (even from another historical session) and inject them directly into your active composer as a native DSH Quote chip or draft block.
 
 ---
 

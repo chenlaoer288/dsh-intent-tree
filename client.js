@@ -99,11 +99,43 @@
         };
         const overlayListeners = new Set();
 
+        /* ── Mutual Exclusion Between Native `原意树` Tab (embedded) & Floating Overlay ── */
+        let embeddedMountCount = 0;
+        const embeddedListeners = new Set();
+        function notifyEmbeddedChanged() {
+          const active = embeddedMountCount > 0;
+          for (const fn of embeddedListeners) {
+            try { fn(active); } catch { /* ignore */ }
+          }
+        }
+        function useEmbeddedActive() {
+          const [active, setActive] = useState(embeddedMountCount > 0);
+          useEffect(() => {
+            embeddedListeners.add(setActive);
+            setActive(embeddedMountCount > 0);
+            return () => embeddedListeners.delete(setActive);
+          }, []);
+          return active;
+        }
+
+        // Cross-component trigger to open Report Modal directly (e.g. from Error Toast "查看日志")
+        const reportOpenListeners = new Set();
+        function requestOpenReportTab(tab) {
+          if (embeddedMountCount === 0 && !overlayState.open) {
+            setOverlay({ open: true });
+          }
+          setTimeout(() => {
+            for (const fn of reportOpenListeners) {
+              try { fn(tab || "overview"); } catch { /* ignore */ }
+            }
+          }, 30);
+        }
+
         /* ── Persistent Client Memory Caches (survive overlay collapse/reopen & tab switches) ── */
         const CLIENT_CACHE_MAX = 24;
         const clientTreeCache = new Map(); // sessionId -> { tree, fetchedAt }
         const clientViewCache = new Map(); // sessionId -> { pan, zoom, selectedItem, filter, viewMode }
-        let clientMetaCache = { health: null, sessions: [], fetchedAt: 0 };
+        let clientMetaCache = { health: null, sessions: [], errors: [], fetchedAt: 0 };
 
         function putClientTreeCache(sid, rawTree) {
           if (!sid || !rawTree) return null;
@@ -127,12 +159,29 @@
         }
 
         let toastTimer = null;
-        function showToast(text, kind) {
+        function dismissToast() {
           if (toastTimer) clearTimeout(toastTimer);
-          setOverlay({ toast: { text: String(text || ""), kind: kind || "info", ts: Date.now() } });
+          toastTimer = null;
+          setOverlay({ toast: null });
+        }
+        function showToast(text, kind, opts) {
+          if (toastTimer) clearTimeout(toastTimer);
+          const k = kind || "info";
+          const duration = typeof opts?.durationMs === "number"
+            ? opts.durationMs
+            : (k === "err" ? 14000 : k === "warn" ? 6000 : 3400);
+          setOverlay({
+            toast: {
+              text: String(text || ""),
+              kind: k,
+              actionLabel: opts?.actionLabel || (k === "err" ? "查看报错日志" : ""),
+              actionTab: opts?.actionTab || (k === "err" ? "errors" : ""),
+              ts: Date.now(),
+            },
+          });
           toastTimer = setTimeout(() => {
             setOverlay({ toast: null });
-          }, 3200);
+          }, duration);
         }
 
         function useOverlayState() {
@@ -861,6 +910,9 @@
 .dit-embedded {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   background: var(--dsw-alias-bg-layer-1, #14161c);
@@ -1027,9 +1079,12 @@
 .dit-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   position: relative;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 .dit-canvas-wrap {
@@ -1091,8 +1146,8 @@
   border-color: var(--dsw-alias-brand-primary, #4d6bfe);
   box-shadow: 0 6px 18px rgba(77,107,254,0.18);
 }
-.dit-node.main { border-left: 3.5px solid #4d6bfe; }
-.dit-node.side { border-left: 3.5px solid #8b5cf6; border-style: dashed; border-left-style: solid; }
+.dit-node.dit-branch-main { border-left: 3.5px solid #4d6bfe; }
+.dit-node.dit-branch-side { border-left: 3.5px solid #8b5cf6; border-style: dashed; border-left-style: solid; }
 .dit-node.active {
   border-color: #4d6bfe;
   box-shadow: 0 0 0 2px rgba(77,107,254,0.3), 0 8px 20px rgba(0,0,0,0.24);
@@ -1336,44 +1391,166 @@
 
 .dit-list-wrap {
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 7px;
+  box-sizing: border-box;
 }
 .dit-list-row {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 9px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-2, #1c202b);
   border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
   cursor: pointer;
+  box-sizing: border-box;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 .dit-list-row:hover { border-color: rgba(77,107,254,0.5); }
 .dit-list-row.active { border-color: #4d6bfe; background: rgba(77,107,254,0.1); }
-.dit-list-row.side { margin-left: 24px; border-left: 3px solid #8b5cf6; }
-.dit-list-row.main { border-left: 3px solid #4d6bfe; }
+.dit-list-row.dit-branch-side { margin-left: 20px; width: calc(100% - 20px); border-left: 3px solid #8b5cf6; }
+.dit-list-row.dit-branch-main { width: 100%; border-left: 3px solid #4d6bfe; }
 
 .dit-toast {
   position: fixed;
   left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
-  z-index: 10020;
-  padding: 7px 14px;
-  border-radius: 8px;
+  z-index: 10060;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(720px, 90vw);
+  padding: 8px 13px;
+  border-radius: 9px;
   font-size: 12px;
+  line-height: 1.45;
   font-weight: 500;
   color: #fff;
-  background: rgba(16,185,129,0.94);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-  pointer-events: none;
+  background: rgba(16,185,129,0.95);
+  box-shadow: 0 10px 28px rgba(0,0,0,0.38);
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
-.dit-toast.err { background: rgba(239,68,68,0.94); }
-.dit-toast.warn { background: rgba(245,158,11,0.94); }
+.dit-toast.err { background: rgba(220,38,38,0.96); border: 1px solid rgba(254,202,202,0.35); }
+.dit-toast.warn { background: rgba(217,119,6,0.96); }
+.dit-toast-text { word-break: break-word; }
+.dit-toast-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255,255,255,0.42);
+  background: rgba(255,255,255,0.16);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dit-toast-btn:hover { background: rgba(255,255,255,0.28); }
+
+.dit-report-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(8,10,16,0.68);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.dit-report-modal {
+  width: min(980px, 100%);
+  height: min(680px, 100%);
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1, #14161c);
+  color: var(--dsw-alias-label-primary, #e6e8ee);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.3));
+  box-shadow: 0 18px 50px rgba(0,0,0,0.52);
+  overflow: hidden;
+}
+.dit-report-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--dsw-alias-bg-layer-2, #1b1e27);
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  flex-wrap: wrap;
+}
+.dit-report-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dit-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+}
+.dit-kpi-card {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, #1c202b);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dit-kpi-val { font-size: 18px; font-weight: 700; line-height: 1.2; }
+.dit-kpi-lbl { font-size: 11px; color: var(--dsw-alias-label-secondary, #8d97ab); }
+.dit-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148,163,184,0.18);
+  overflow: hidden;
+  flex: 1;
+}
+.dit-bar-fill { height: 100%; border-radius: 999px; }
+.dit-err-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(239,68,68,0.08);
+  border: 1px solid rgba(239,68,68,0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dit-err-raw {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(0,0,0,0.32);
+  border: 1px solid rgba(148,163,184,0.16);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 160px;
+  overflow-y: auto;
+}
 
 .dit-input-trigger {
   display: inline-flex;
@@ -1412,10 +1589,82 @@
           }, []);
         }
 
+        function formatMarkdownReport(tree) {
+          if (!tree) return "";
+          const nodes = Array.isArray(tree.nodes) ? tree.nodes : [];
+          const comps = (Array.isArray(tree.compactions) ? tree.compactions : []).filter((c) => c.kind === "summary");
+          const mainNodes = nodes.filter((n) => n.branch === "main");
+          const sideNodes = nodes.filter((n) => n.branch === "side");
+          const auditedComps = comps.filter((c) => c.audit);
+          const avgFid = auditedComps.length > 0
+            ? Math.round(auditedComps.reduce((a, c) => a + Number(c.audit?.fidelityScore || 0), 0) / auditedComps.length)
+            : null;
+
+          const lines = [
+            `# ${tree.title || tree.sessionId} · 原意进程与压缩审查报告`,
+            ``,
+            `- **项目核心主线**：${tree.mainlineGoal || "（未设定）"}`,
+            `- **总轮次**：${nodes.length}（主线 ${mainNodes.length} / 支线 ${sideNodes.length} / 已深度提炼 ${nodes.filter((n) => n.source === "llm").length}）`,
+            `- **上下文压缩**：${comps.length} 次（已审计 ${auditedComps.length} 次${avgFid !== null ? `，平均保真度 ${avgFid}%` : ""}）`,
+            ``,
+            `## 一、压缩保真度审查汇总`,
+          ];
+          if (comps.length === 0) {
+            lines.push(`- 当前会话尚未发生上下文压缩。`);
+          } else {
+            for (const c of comps) {
+              const range = c.coveredTurnRange ? `T${c.coveredTurnRange.from}~T${c.coveredTurnRange.to}` : `seq ${c.summarySeq}`;
+              if (c.audit) {
+                lines.push(`### 压缩点 #${c.summaryIndex || c.index}（${range}，保真度 ${c.audit.fidelityScore}/100）`);
+                lines.push(`- 审计简评：${c.audit.summaryDigest || "—"}`);
+                for (const lr of (c.audit.lostRequirements || [])) {
+                  lines.push(`- **[遗漏·${lr.severity === "high" ? "高危" : "中"}][T${lr.turn}]** ${lr.requirement}`);
+                }
+                for (const w of (c.audit.distortionWarnings || [])) {
+                  lines.push(`- **[原意偏差]** ${w}`);
+                }
+              } else {
+                lines.push(`### 压缩点 #${c.summaryIndex || c.index}（${range}，尚未执行深度审计）`);
+              }
+            }
+          }
+
+          const allOpen = [];
+          for (const n of nodes) {
+            for (const iss of (n.openIssues || [])) allOpen.push({ turn: n.turn, title: n.title, iss });
+          }
+          lines.push(``, `## 二、全会话待解决问题 / 未决项 (${allOpen.length})`);
+          if (allOpen.length === 0) {
+            lines.push(`- 暂无遗留未决项。`);
+          } else {
+            for (const o of allOpen.slice(0, 60)) {
+              lines.push(`- **[T${o.turn} · ${o.title}]** ${o.iss}`);
+            }
+          }
+
+          lines.push(``, `## 三、主线推进脉络 (${mainNodes.length})`);
+          for (const n of mainNodes.slice(-40)) {
+            lines.push(`- **T${n.turn} [${n.completion}%] ${n.title}**：${n.didWhat || n.userTask}`);
+          }
+          return lines.join("\n");
+        }
+
         /* ── Main Interactive Workspace (used in BOTH Overlay & Conversation Tab) ── */
         function SessionTreeWorkspace({ embedded, propSessionId, onDragStart }) {
           useInjectCss();
           const ov = useOverlayState();
+
+          // Mutual exclusion: while native `原意树` tab is mounted, auto-collapse & suppress floating overlay
+          useEffect(() => {
+            if (!embedded) return;
+            embeddedMountCount += 1;
+            if (overlayState.open) setOverlay({ open: false });
+            notifyEmbeddedChanged();
+            return () => {
+              embeddedMountCount = Math.max(0, embeddedMountCount - 1);
+              notifyEmbeddedChanged();
+            };
+          }, [embedded]);
 
           const initialSid = propSessionId || getActiveSessionId();
           const initialCachedTree = initialSid ? clientTreeCache.get(initialSid)?.tree || null : null;
@@ -1431,6 +1680,8 @@
               : mergeSessionLists([], initialSid)
           );
           const [health, setHealth] = useState(() => clientMetaCache.health);
+          const [errorLogs, setErrorLogs] = useState(() => clientMetaCache.errors || []);
+          const [reportTab, setReportTab] = useState(null); // null | "overview" | "compactions" | "extraction" | "errors"
           const [tree, setTree] = useState(() => initialCachedTree);
           const [loading, setLoading] = useState(false);
           const [error, setError] = useState("");
@@ -1449,10 +1700,32 @@
             const st = clientMetaCache.health?.settings;
             return st && st.provider && st.model ? st.provider + "::" + st.model : "";
           });
+          const [reasoningEffort, setReasoningEffort] = useState(() =>
+            String(clientMetaCache.health?.settings?.reasoningEffort || "")
+          );
           const [autoAnalyze, setAutoAnalyze] = useState(() => Boolean(clientMetaCache.health?.settings?.autoAnalyze));
           const [analysisStatus, setAnalysisStatus] = useState(() =>
             initialCachedTree?.analysisStatus || { running: false, phase: "idle", done: 0, total: 0 }
           );
+
+          const refreshErrors = useCallback(async () => {
+            try {
+              const eData = await apiJson("/errors?limit=50");
+              const list = Array.isArray(eData?.errors) ? eData.errors : [];
+              clientMetaCache.errors = list;
+              setErrorLogs(list);
+            } catch { /* ignore */ }
+          }, []);
+
+          // Allow error toast's "查看报错日志" button to jump straight into Report -> Errors tab
+          useEffect(() => {
+            const handler = (tab) => {
+              setReportTab(tab || "overview");
+              if (tab === "errors") refreshErrors();
+            };
+            reportOpenListeners.add(handler);
+            return () => reportOpenListeners.delete(handler);
+          }, [refreshErrors]);
 
           // Canvas pan & zoom (restored from per-session view cache on reopen!)
           const canvasRef = useRef(null);
@@ -1494,12 +1767,13 @@
             return () => clearInterval(iv);
           }, [propSessionId, pinnedExternal]);
 
-          // Load health (models + settings) & sessions list
+          // Load health (models + settings) & sessions list & error logs
           const refreshMeta = useCallback(async () => {
             try {
-              const [hData, sData] = await Promise.all([
+              const [hData, sData, eData] = await Promise.all([
                 apiJson("/health"),
                 apiJson("/sessions?limit=80"),
+                apiJson("/errors?limit=50").catch(() => ({ errors: [] })),
               ]);
               setHealth(hData);
               if (hData?.settings) {
@@ -1510,11 +1784,14 @@
                 } else {
                   setSelectedModelKey("");
                 }
+                setReasoningEffort(String(hData.settings.reasoningEffort || ""));
               }
               const apiList = Array.isArray(sData?.sessions) ? sData.sessions : [];
               const merged = mergeSessionLists(apiList, getActiveSessionId());
-              clientMetaCache = { health: hData, sessions: merged, fetchedAt: Date.now() };
+              const errs = Array.isArray(eData?.errors) ? eData.errors : [];
+              clientMetaCache = { health: hData, sessions: merged, errors: errs, fetchedAt: Date.now() };
               setSessions(merged);
+              setErrorLogs(errs);
               if (!viewSid && merged.length > 0) {
                 setViewSid(merged[0].sessionId);
               }
@@ -1607,8 +1884,15 @@
                   setAnalysisStatus(st.status);
                   await loadTree(viewSid, true);
                   if (!st.status.running) {
-                    if (st.status.phase === "done") showToast("旁路子代理分析完成", "ok");
-                    else if (st.status.phase === "error") showToast("分析报错：" + st.status.error, "err");
+                    if (st.status.phase === "done") {
+                      showToast("提炼与审计完成，可点右上角「📊 报告」查看汇总", "ok", { actionLabel: "打开报告", actionTab: "overview", durationMs: 5500 });
+                    } else if (st.status.phase === "done-with-errors") {
+                      refreshErrors();
+                      showToast(`已完成大部分分析，但有 ${st.status.errorCount || 1} 项报错（已存入报错日志）：${st.status.error || ""}`, "err");
+                    } else if (st.status.phase === "error") {
+                      refreshErrors();
+                      showToast("分析报错（已存入报错日志）：" + (st.status.error || "未知错误"), "err");
+                    }
                   }
                 }
               } catch { /* ignore */ }
@@ -1727,18 +2011,21 @@
                   mode: mode || "missing",
                   provider,
                   model,
+                  reasoningEffort,
                 }, extra || {})),
               });
               if (resp?.status) setAnalysisStatus(resp.status);
               if (resp?.alreadyComplete) {
-                showToast("全部轮次与压缩点均已完成旁路分析", "ok");
+                showToast("全部轮次与压缩点均已完成提炼，可打开「📊 报告」查看总览", "ok", { actionLabel: "打开报告", actionTab: "overview", durationMs: 4500 });
               } else {
-                showToast("旁路子代理已启动，不影响当前对话", "ok");
+                const effLabel = resp?.status?.reasoningEffort ? `（推理强度：${resp.status.reasoningEffort}）` : "";
+                showToast(`独立提炼已启动${effLabel}，不影响当前对话`, "ok");
               }
             } catch (e) {
+              refreshErrors();
               showToast("启动失败：" + String(e?.message || e), "err");
             }
-          }, [viewSid, selectedModelKey]);
+          }, [viewSid, selectedModelKey, reasoningEffort, refreshErrors]);
 
           const stopAnalyze = useCallback(async () => {
             if (!viewSid) return;
@@ -1865,6 +2152,18 @@
 
           const stats = tree?.stats || {};
           const models = Array.isArray(health?.models) ? health.models : [];
+          const selectedModelObj = models.find((m) => (m.provider + "::" + m.model) === selectedModelKey) || null;
+          const modelEfforts = Array.isArray(selectedModelObj?.reasoningEfforts) ? selectedModelObj.reasoningEfforts : [];
+          const clearAllErrors = async () => {
+            try {
+              await apiJson("/errors/clear", { method: "POST" });
+              clientMetaCache.errors = [];
+              setErrorLogs([]);
+              showToast("已清空报错日志", "ok");
+            } catch (e) {
+              showToast("清空失败：" + String(e?.message || e), "err");
+            }
+          };
 
           /* ── Render Top Bar ── */
           const topBar = h("div", {
@@ -1911,7 +2210,7 @@
               : null,
             h("span", { className: "dit-sep" }),
 
-            // Sidecar model selector + analyze buttons
+            // Sidecar model selector + native reasoning effort selector + analyze buttons
             h("select", {
               className: "dit-select",
               style: { maxWidth: 165 },
@@ -1921,7 +2220,11 @@
                 const val = e.target.value;
                 setSelectedModelKey(val);
                 const parts = val.split("::");
-                saveSettings({ provider: parts[0] || "", model: parts.slice(1).join("::") || "" });
+                const nextObj = models.find((m) => (m.provider + "::" + m.model) === val) || null;
+                const nextEfforts = Array.isArray(nextObj?.reasoningEfforts) ? nextObj.reasoningEfforts : [];
+                const keepEffort = reasoningEffort && nextEfforts.some((ef) => ef.id === reasoningEffort) ? reasoningEffort : "";
+                setReasoningEffort(keepEffort);
+                saveSettings({ provider: parts[0] || "", model: parts.slice(1).join("::") || "", reasoningEffort: keepEffort });
               },
             },
               h("option", { value: "" }, "提炼模型：自动优选"),
@@ -1929,6 +2232,26 @@
                 `${m.providerName} / ${m.modelName}`
               ))
             ),
+            modelEfforts.length > 0
+              ? h("select", {
+                  className: "dit-select",
+                  style: { maxWidth: 122 },
+                  value: reasoningEffort,
+                  title: "调节当前提炼模型的推理强度（仅对本插件旁路提炼生效，不影响主会话与系统子代理）",
+                  onChange: (e) => {
+                    const ef = e.target.value;
+                    setReasoningEffort(ef);
+                    saveSettings({ reasoningEffort: ef });
+                  },
+                },
+                  h("option", { value: "" },
+                    selectedModelObj?.defaultReasoningEffort
+                      ? `推理：默认(${(modelEfforts.find((ef) => ef.id === selectedModelObj.defaultReasoningEffort)?.name) || selectedModelObj.defaultReasoningEffort})`
+                      : "推理：模型默认"
+                  ),
+                  modelEfforts.map((ef) => h("option", { key: ef.id, value: ef.id }, `推理：${ef.name}`))
+                )
+              : null,
             analysisStatus.running
               ? h("button", { type: "button", className: "dit-btn danger", onClick: stopAnalyze },
                   `停止 (${analysisStatus.done}/${analysisStatus.total})`
@@ -1952,6 +2275,23 @@
                       }, `审计压缩 (${stats.summaryCompactions})`)
                     : null
                 ),
+            h("button", {
+              type: "button",
+              className: "dit-btn" + (reportTab && reportTab !== "errors" ? " active" : ""),
+              title: "打开本会话的项目总览、压缩保真度审查与提炼汇总报告",
+              onClick: () => setReportTab((prev) => (prev && prev !== "errors" ? null : "overview")),
+            }, "📊 报告"),
+            errorLogs.length > 0
+              ? h("button", {
+                  type: "button",
+                  className: "dit-btn danger",
+                  title: "查看插件持久保存的报错记录与原始返回片段",
+                  onClick: () => {
+                    refreshErrors();
+                    setReportTab((prev) => (prev === "errors" ? null : "errors"));
+                  },
+                }, `⚠ 报错 (${errorLogs.length})`)
+              : null,
             h("label", {
               style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", cursor: "pointer" },
               title: "仅控制是否自动触发：开启后主会话每结束一轮或发生压缩时，后台自动用左侧提炼模型增量总结（不会改动主会话或系统子代理设置）",
@@ -2216,7 +2556,7 @@
 
                       return h("div", {
                         key: it.id,
-                        className: "dit-node " + n.branch + (isSel ? " active" : "") + (isChecked ? " checked" : "") + (!matched ? " dimmed" : ""),
+                        className: "dit-node dit-branch-" + n.branch + (isSel ? " active" : "") + (isChecked ? " checked" : "") + (!matched ? " dimmed" : ""),
                         style: { left: it.x, top: it.y, width: it.w, height: it.h },
                         onClick: () => setSelectedItem({ kind: "node", turn: n.turn }),
                       },
@@ -2306,30 +2646,32 @@
               const isSel = selectedItem && selectedItem.kind === "node" && selectedItem.turn === n.turn;
               return h("div", {
                 key: it.id,
-                className: "dit-list-row " + n.branch + (isSel ? " active" : ""),
+                className: "dit-list-row dit-branch-" + n.branch + (isSel ? " active" : ""),
                 onClick: () => setSelectedItem({ kind: "node", turn: n.turn }),
               },
                 h("input", {
                   type: "checkbox",
+                  style: { flexShrink: 0 },
                   checked: Boolean(checkedTurns[n.turn]),
                   onClick: (e) => e.stopPropagation(),
                   onChange: (e) => toggleCheck(n.turn, e),
                 }),
-                h("span", { className: "dit-turn-tag", style: { width: 34 } }, `T${n.turn}`),
+                h("span", { className: "dit-turn-tag", style: { width: 36, flexShrink: 0 } }, `T${n.turn}`),
                 h("span", {
                   className: "dit-badge",
-                  style: n.branch === "main"
+                  style: Object.assign({ flexShrink: 0 }, n.branch === "main"
                     ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8aa5ff)" }
-                    : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" },
+                    : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" }),
                 }, n.branch === "main" ? "主线" : "支线"),
-                h("div", { style: { flex: 1, minWidth: 0 } },
+                h("div", { style: { flex: "1 1 0", minWidth: 0, overflow: "hidden" } },
                   h("div", { style: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.title),
                   h("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.didWhat)
                 ),
-                h("span", { className: "dit-badge", style: { background: stMeta.bg, color: stMeta.color } }, `${stMeta.label} ${n.completion}%`),
+                h("span", { className: "dit-badge", style: { flexShrink: 0, background: stMeta.bg, color: stMeta.color } }, `${stMeta.label} ${n.completion}%`),
                 h("button", {
                   type: "button",
                   className: "dit-mini-quote",
+                  style: { flexShrink: 0 },
                   onClick: (e) => {
                     e.stopPropagation();
                     releaseToCurrentSession(formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""), `T${n.turn} ${n.title}`, "quote");
@@ -2593,14 +2935,340 @@
               )
             : null;
 
+          /* ── Unified 4-Tab Report & Error Log Modal ── */
+          let reportModal = null;
+          if (reportTab) {
+            const allNodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+            const mainNodes = allNodes.filter((n) => n.branch === "main");
+            const sideNodes = allNodes.filter((n) => n.branch === "side");
+            const llmNodes = allNodes.filter((n) => n.source === "llm");
+            const summaryComps = (Array.isArray(tree?.compactions) ? tree.compactions : []).filter((c) => c.kind === "summary");
+            const auditedComps = summaryComps.filter((c) => c.audit);
+            const avgFidelity = auditedComps.length > 0
+              ? Math.round(auditedComps.reduce((a, c) => a + Number(c.audit?.fidelityScore || 0), 0) / auditedComps.length)
+              : null;
+            const allLost = [];
+            const allDistortions = [];
+            for (const c of auditedComps) {
+              const cIdx = c.summaryIndex || c.index;
+              for (const lr of (c.audit?.lostRequirements || [])) {
+                allLost.push(Object.assign({ compIdx: cIdx }, lr));
+              }
+              for (const w of (c.audit?.distortionWarnings || [])) {
+                allDistortions.push({ compIdx: cIdx, text: w });
+              }
+            }
+            allLost.sort((a, b) => (a.severity === "high" ? 0 : 1) - (b.severity === "high" ? 0 : 1));
+            const allOpenItems = [];
+            for (const n of allNodes) {
+              for (const iss of (n.openIssues || [])) allOpenItems.push({ turn: n.turn, title: n.title, branch: n.branch, iss });
+            }
+            const sideTopicGroups = new Map();
+            for (const sn of sideNodes) {
+              const k = sn.branchTopic || "支线探索";
+              if (!sideTopicGroups.has(k)) sideTopicGroups.set(k, []);
+              sideTopicGroups.get(k).push(sn);
+            }
+
+            let tabBody = null;
+            if (reportTab === "overview") {
+              tabBody = h(react.Fragment, null,
+                h("div", { className: "dit-kpi-grid" },
+                  h("div", { className: "dit-kpi-card" },
+                    h("span", { className: "dit-kpi-val" }, String(allNodes.length)),
+                    h("span", { className: "dit-kpi-lbl" }, `总轮次（主线 ${mainNodes.length} / 支线 ${sideNodes.length}）`)
+                  ),
+                  h("div", { className: "dit-kpi-card" },
+                    h("span", { className: "dit-kpi-val", style: { color: "var(--dit-accent-text, #8bb0ff)" } },
+                      allNodes.length > 0 ? Math.round((llmNodes.length / allNodes.length) * 100) + "%" : "0%"
+                    ),
+                    h("span", { className: "dit-kpi-lbl" }, `深度提炼覆盖 (${llmNodes.length}/${allNodes.length})`)
+                  ),
+                  h("div", { className: "dit-kpi-card" },
+                    h("span", { className: "dit-kpi-val", style: { color: "var(--dit-warn-text, #fbbf24)" } }, String(summaryComps.length)),
+                    h("span", { className: "dit-kpi-lbl" }, `压缩次数（已审计 ${auditedComps.length}）`)
+                  ),
+                  h("div", { className: "dit-kpi-card" },
+                    h("span", {
+                      className: "dit-kpi-val",
+                      style: { color: avgFidelity === null ? "inherit" : avgFidelity >= 80 ? "var(--dit-ok-text, #34d399)" : "var(--dit-danger-text, #fca5a5)" },
+                    }, avgFidelity === null ? "—" : avgFidelity + "%"),
+                    h("span", { className: "dit-kpi-lbl" }, "平均压缩保真度")
+                  ),
+                  h("div", { className: "dit-kpi-card" },
+                    h("span", { className: "dit-kpi-val", style: { color: allOpenItems.length > 0 ? "var(--dit-danger-text, #fca5a5)" : "var(--dit-ok-text, #34d399)" } }, String(allOpenItems.length)),
+                    h("span", { className: "dit-kpi-lbl" }, "全会话待解 / 未决项")
+                  )
+                ),
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, "项目核心主线目标"),
+                  h("div", { className: "dit-box", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
+                    h("span", null, tree?.mainlineGoal || "（尚未设定主线目标）"),
+                    tree?.mainlineGoal
+                      ? h("button", {
+                          type: "button",
+                          className: "dit-mini-quote",
+                          onClick: () => releaseToCurrentSession(`【项目核心主线基准】\n${tree.mainlineGoal}`, "项目主线基准", "quote"),
+                        }, "引用主线")
+                      : null
+                  )
+                ),
+                sideTopicGroups.size > 0
+                  ? h("div", { className: "dit-section" },
+                      h("div", { className: "dit-section-label" }, `支线主题分布 (${sideTopicGroups.size} 类)`),
+                      h("div", { style: { display: "flex", flexWrap: "wrap", gap: 6 } },
+                        Array.from(sideTopicGroups.entries()).map(([topic, list]) =>
+                          h("span", {
+                            key: topic,
+                            className: "dit-stat-pill",
+                            style: { border: "1px solid rgba(139,92,246,0.38)", color: "var(--dit-side-text, #c4b5fd)" },
+                          }, `${topic} · ${list.length} 轮 (T${list[0].turn}~T${list[list.length - 1].turn})`)
+                        )
+                      )
+                    )
+                  : null,
+                h("div", { className: "dit-section" },
+                  h("div", { className: "dit-section-label" }, `全会话待解决问题 / 未决项总览 (${allOpenItems.length})`),
+                  allOpenItems.length === 0
+                    ? h("div", { className: "dit-box", style: { opacity: 0.75 } }, "暂无明显待解决事项。")
+                    : allOpenItems.slice(0, 40).map((o, idx) =>
+                        h("div", { key: idx, className: "dit-issue-row" },
+                          h("span", null,
+                            h("strong", { style: { color: "var(--dit-accent-text, #8bb0ff)", cursor: "pointer" }, onClick: () => { setReportTab(null); setSelectedItem({ kind: "node", turn: o.turn }); } }, `[T${o.turn}] `),
+                            `${o.title}：${o.iss}`
+                          ),
+                          h("button", {
+                            type: "button",
+                            className: "dit-mini-quote",
+                            style: { flexShrink: 0 },
+                            onClick: () => releaseToCurrentSession(`请继续处理 Turn #${o.turn}（${o.title}）遗留待解项：\n- ${o.iss}`, `T${o.turn} 待解`, "quote"),
+                          }, "引用释放")
+                        )
+                      )
+                )
+              );
+            } else if (reportTab === "compactions") {
+              const highLost = allLost.filter((x) => x.severity === "high");
+              tabBody = h(react.Fragment, null,
+                h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn warn",
+                    disabled: analysisStatus.running || summaryComps.length === 0,
+                    onClick: () => triggerAnalyze("compactions"),
+                  }, `审计全部压缩点 (${summaryComps.length})`),
+                  highLost.length > 0
+                    ? h("button", {
+                        type: "button",
+                        className: "dit-btn primary",
+                        onClick: () => releaseToCurrentSession(
+                          `【压缩保真度审查 · 批量召回高危遗漏原意 (${highLost.length} 项)】\n` +
+                          highLost.map((lr) => `- [压缩#${lr.compIdx} / T${lr.turn}] ${lr.recallPrompt || lr.requirement}`).join("\n"),
+                          `批量召回 ${highLost.length} 项高危原意`,
+                          "quote"
+                        ),
+                      }, `一键召回全部高危遗漏 (${highLost.length})`)
+                    : null
+                ),
+                summaryComps.length === 0
+                  ? h("div", { className: "dit-box" }, "当前会话尚未发生上下文压缩（compaction/summary）。")
+                  : summaryComps.map((c) => {
+                      const fid = c.audit ? Number(c.audit.fidelityScore || 0) : null;
+                      const rangeText = c.coveredTurnRange ? `T${c.coveredTurnRange.from}~T${c.coveredTurnRange.to}` : `seq ${c.summarySeq}`;
+                      const barColor = fid === null ? "#64748b" : fid >= 80 ? "#10b981" : fid >= 60 ? "#f59e0b" : "#ef4444";
+                      return h("div", { key: c.compactionId, className: "dit-box", style: { display: "flex", flexDirection: "column", gap: 6 } },
+                        h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+                          h("strong", { style: { color: "var(--dit-warn-text, #fbbf24)" } }, `⚡ 压缩点 #${c.summaryIndex || c.index}`),
+                          h("span", { style: { opacity: 0.8 } }, `${rangeText} · -${formatTokens(c.shadowedTokenCount)} tok`),
+                          c.audit
+                            ? h("span", { className: "dit-badge", style: { background: "rgba(148,163,184,0.16)", color: barColor } }, `保真度 ${fid}%`)
+                            : h("span", { className: "dit-badge", style: { background: "rgba(148,163,184,0.12)" } }, "未审计"),
+                          h("div", { style: { marginLeft: "auto", display: "inline-flex", gap: 5 } },
+                            h("button", {
+                              type: "button",
+                              className: "dit-mini-quote",
+                              onClick: () => { setReportTab(null); setSelectedItem({ kind: "compaction", compactionId: c.compactionId }); },
+                            }, "看摘要原文"),
+                            h("button", {
+                              type: "button",
+                              className: "dit-btn",
+                              style: { padding: "1px 6px", fontSize: 10.5 },
+                              disabled: analysisStatus.running,
+                              onClick: () => triggerAnalyze("compactions", { compactionId: c.compactionId }),
+                            }, c.audit ? "重审" : "审计此压缩")
+                          )
+                        ),
+                        fid !== null
+                          ? h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+                              h("div", { className: "dit-bar-track" },
+                                h("div", { className: "dit-bar-fill", style: { width: Math.max(4, fid) + "%", background: barColor } })
+                              ),
+                              h("span", { style: { fontSize: 11, opacity: 0.78 } }, c.audit?.auditModel || "")
+                            )
+                          : null,
+                        c.audit?.summaryDigest ? h("div", { style: { fontSize: 11.5 } }, c.audit.summaryDigest) : null
+                      );
+                    }),
+                allLost.length > 0
+                  ? h("div", { className: "dit-section" },
+                      h("div", { className: "dit-section-label", style: { color: "#f87171" } }, `全会话被压缩遗漏/弱化的用户原意 (${allLost.length})`),
+                      allLost.map((lr, idx) =>
+                        h("div", { key: idx, className: "dit-lost-row" },
+                          h("div", null,
+                            h("strong", { style: { color: lr.severity === "high" ? "#f87171" : "#fbbf24" } }, `[压缩#${lr.compIdx} · T${lr.turn} · ${lr.severity === "high" ? "高危" : "中"}] `),
+                            lr.requirement
+                          ),
+                          h("div", { style: { display: "flex", gap: 5 } },
+                            h("button", {
+                              type: "button",
+                              className: "dit-mini-quote",
+                              onClick: () => releaseToCurrentSession(lr.recallPrompt, `恢复 T${lr.turn} 原意`, "quote"),
+                            }, "引用块召回"),
+                            h("button", {
+                              type: "button",
+                              className: "dit-btn",
+                              style: { padding: "1px 6px", fontSize: 10.5 },
+                              onClick: () => releaseToCurrentSession(lr.recallPrompt, "", "draft"),
+                            }, "写入输入框")
+                          )
+                        )
+                      )
+                    )
+                  : null,
+                allDistortions.length > 0
+                  ? h("div", { className: "dit-section" },
+                      h("div", { className: "dit-section-label", style: { color: "var(--dit-warn-text, #fbbf24)" } }, `原意偏差警告 (${allDistortions.length})`),
+                      allDistortions.map((d, idx) =>
+                        h("div", { key: idx, className: "dit-issue-row" }, `⚠ [压缩#${d.compIdx}] ${d.text}`)
+                      )
+                    )
+                  : null
+              );
+            } else if (reportTab === "extraction") {
+              const pendingCount = Math.max(0, allNodes.length - llmNodes.length);
+              tabBody = h(react.Fragment, null,
+                h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+                  h("span", { className: "dit-stat-pill" }, `已深度提炼 ${llmNodes.length} / ${allNodes.length} 轮`),
+                  h("span", { className: "dit-stat-pill" }, `待提炼 ${pendingCount} 轮`),
+                  pendingCount > 0
+                    ? h("button", {
+                        type: "button",
+                        className: "dit-btn primary",
+                        disabled: analysisStatus.running,
+                        onClick: () => triggerAnalyze("missing"),
+                      }, `立即提炼剩余 ${pendingCount} 轮`)
+                    : null
+                ),
+                h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+                  allNodes.slice().reverse().slice(0, 80).map((n) =>
+                    h("div", {
+                      key: n.turn,
+                      className: "dit-box",
+                      style: { display: "flex", flexDirection: "column", gap: 4, cursor: "pointer" },
+                      onClick: () => { setReportTab(null); setSelectedItem({ kind: "node", turn: n.turn }); },
+                    },
+                      h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+                        h("strong", null, `T${n.turn}`),
+                        h("span", {
+                          className: "dit-badge",
+                          style: n.branch === "main"
+                            ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8bb0ff)" }
+                            : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" },
+                        }, n.branch === "main" ? `主线 ${n.relevance}%` : `支线·${n.branchTopic || "支线"}`),
+                        h("strong", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.title),
+                        h("span", { style: { fontSize: 10.5, opacity: 0.72 } },
+                          n.source === "llm"
+                            ? `✦ ${n.analyzedModel || "旁路已析"}${n.analyzedReasoningEffort ? ` (${n.analyzedReasoningEffort})` : ""}`
+                            : "本地预解析"
+                        )
+                      ),
+                      h("div", { style: { fontSize: 11.5, opacity: 0.85 } }, n.didWhat || n.userTask)
+                    )
+                  )
+                )
+              );
+            } else if (reportTab === "errors") {
+              tabBody = h(react.Fragment, null,
+                h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+                  h("span", { style: { fontSize: 11.5, opacity: 0.8 } }, "报错自动持久化保存在 $DSH_HOME/data/dsh-intent-tree/errors.json（保留最近 50 条）"),
+                  h("div", { style: { marginLeft: "auto", display: "inline-flex", gap: 6 } },
+                    h("button", { type: "button", className: "dit-btn", onClick: refreshErrors }, "刷新日志"),
+                    errorLogs.length > 0
+                      ? h("button", { type: "button", className: "dit-btn danger", onClick: clearAllErrors }, "清空全部日志")
+                      : null
+                  )
+                ),
+                errorLogs.length === 0
+                  ? h("div", { className: "dit-box", style: { opacity: 0.8 } }, "🎉 当前没有任何报错记录。")
+                  : errorLogs.map((er) =>
+                      h("div", { key: er.id || er.time, className: "dit-err-card" },
+                        h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+                          h("strong", { style: { color: "#f87171" } }, er.phase || "执行报错"),
+                          h("span", { style: { fontSize: 11, opacity: 0.75 } }, formatTime(er.time)),
+                          er.model ? h("span", { className: "dit-badge", style: { background: "rgba(148,163,184,0.16)" } }, er.model + (er.reasoningEffort ? ` · 推理:${er.reasoningEffort}` : "")) : null,
+                          er.finishReason ? h("span", { className: "dit-badge", style: { background: "rgba(245,158,11,0.2)", color: "#fbbf24" } }, `finish: ${er.finishReason}`) : null,
+                          h("button", {
+                            type: "button",
+                            className: "dit-btn",
+                            style: { marginLeft: "auto", padding: "1px 7px", fontSize: 10.5 },
+                            onClick: () => releaseToCurrentSession(
+                              `[dsh-intent-tree 报错记录]\n时间: ${new Date(er.time).toLocaleString()}\n会话: ${er.sessionTitle || er.sessionId}\n阶段: ${er.phase}\n模型: ${er.model}${er.reasoningEffort ? ` (推理:${er.reasoningEffort})` : ""}\n结束原因: ${er.finishReason || "—"}\n报错文案: ${er.message}\n原始返回片段:\n${er.rawPreview || "（无）"}`,
+                              "",
+                              "copy"
+                            ),
+                          }, "复制排错详情")
+                        ),
+                        er.sessionTitle ? h("div", { style: { fontSize: 11, opacity: 0.75 } }, `会话：${er.sessionTitle}`) : null,
+                        h("div", { style: { fontSize: 12, lineHeight: 1.45, wordBreak: "break-word" } }, er.message),
+                        er.rawPreview
+                          ? h("details", null,
+                              h("summary", { style: { cursor: "pointer", fontSize: 11, opacity: 0.8 } }, "展开查看模型原始输出片段"),
+                              h("pre", { className: "dit-err-raw" }, er.rawPreview)
+                            )
+                          : null
+                      )
+                    )
+              );
+            }
+
+            reportModal = h("div", {
+              className: "dit-report-backdrop",
+              onClick: (e) => { if (e.target === e.currentTarget) setReportTab(null); },
+            },
+              h("div", { className: "dit-report-modal" },
+                h("div", { className: "dit-report-head" },
+                  h("strong", { style: { fontSize: 13 } }, "📊 审查与项目报告"),
+                  h("button", { type: "button", className: "dit-btn" + (reportTab === "overview" ? " active" : ""), onClick: () => setReportTab("overview") }, "📋 项目总览"),
+                  h("button", { type: "button", className: "dit-btn" + (reportTab === "compactions" ? " active" : ""), onClick: () => setReportTab("compactions") }, `⚡ 压缩审查 (${summaryComps.length})`),
+                  h("button", { type: "button", className: "dit-btn" + (reportTab === "extraction" ? " active" : ""), onClick: () => setReportTab("extraction") }, `✨ 提炼明细 (${llmNodes.length}/${allNodes.length})`),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (reportTab === "errors" ? " active" : "") + (errorLogs.length > 0 && reportTab !== "errors" ? " danger" : ""),
+                    onClick: () => { refreshErrors(); setReportTab("errors"); },
+                  }, `🚨 报错日志 (${errorLogs.length})`),
+                  h("div", { style: { marginLeft: "auto", display: "inline-flex", gap: 6 } },
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn primary",
+                      onClick: () => releaseToCurrentSession(formatMarkdownReport(tree), "项目审查报告", "copy"),
+                    }, "复制 Markdown 报告"),
+                    h("button", { type: "button", className: "dit-btn", onClick: () => setReportTab(null) }, "✕")
+                  )
+                ),
+                h("div", { className: "dit-report-body" }, tabBody)
+              )
+            );
+          }
+
           const ditTheme = detectLightTheme() ? "light" : "dark";
-          return h("div", { className: embedded ? "dit-embedded" : undefined, "data-dit-theme": embedded ? ditTheme : undefined, style: embedded ? undefined : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 } },
+          return h("div", { className: embedded ? "dit-embedded" : undefined, "data-dit-theme": embedded ? ditTheme : undefined, style: embedded ? undefined : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0, minWidth: 0 } },
             topBar,
             subBar,
             h("div", { className: "dit-body" },
               viewMode === "graph" ? graphView : listView,
               drawer,
-              batchBar
+              batchBar,
+              reportModal
             )
           );
         }
@@ -2609,6 +3277,7 @@
         function SessionTreeOverlayHost() {
           useInjectCss();
           const ov = useOverlayState();
+          const embeddedActive = useEmbeddedActive();
           const [miniStat, setMiniStat] = useState({ turns: 0, compactions: 0, running: false });
           const dragRef = useRef(null);
 
@@ -2629,7 +3298,7 @@
                   running: Boolean(cachedNow.analysisStatus?.running),
                 });
               }
-              if (overlayState.open) return;
+              if (overlayState.open || embeddedMountCount > 0) return;
               if (typeof document !== "undefined" && document.hidden) return;
               const sidChanged = sid !== lastSid;
               if (!forceNow && !sidChanged && Date.now() - lastFetchAt < 12000) return;
@@ -2657,6 +3326,10 @@
             const onKey = (e) => {
               if (e.altKey && e.shiftKey && String(e.key || "").toLowerCase() === "t") {
                 e.preventDefault();
+                if (embeddedMountCount > 0) {
+                  showToast("当前已在「原意树」原生标签页中（切回「对话」后可打开悬浮窗）", "info");
+                  return;
+                }
                 setOverlay((s) => ({ open: !s.open }));
               }
             };
@@ -2767,8 +3440,33 @@
           };
 
           const toastEl = ov.toast
-            ? h("div", { className: "dit-toast" + (ov.toast.kind === "err" ? " err" : ov.toast.kind === "warn" ? " warn" : "") }, ov.toast.text)
+            ? h("div", { className: "dit-toast" + (ov.toast.kind === "err" ? " err" : ov.toast.kind === "warn" ? " warn" : "") },
+                h("span", { className: "dit-toast-text" }, ov.toast.text),
+                ov.toast.actionLabel && ov.toast.actionTab
+                  ? h("button", {
+                      type: "button",
+                      className: "dit-toast-btn",
+                      onClick: () => {
+                        const tab = ov.toast.actionTab;
+                        dismissToast();
+                        requestOpenReportTab(tab);
+                      },
+                    }, ov.toast.actionLabel)
+                  : null,
+                h("button", {
+                  type: "button",
+                  className: "dit-toast-btn",
+                  style: { padding: "2px 6px" },
+                  title: "关闭提示",
+                  onClick: dismissToast,
+                }, "✕")
+              )
             : null;
+
+          // When native `原意树` tab is currently open, suppress both floating pill & floating window (no duplicate UI!)
+          if (embeddedActive) {
+            return toastEl;
+          }
 
           if (!ov.open) {
             const pillTop = Math.max(SAFE_TOP_PX + 2, ov.pillPos?.top ?? 52);
@@ -2824,11 +3522,20 @@
         function InputTriggerButton() {
           useInjectCss();
           const ov = useOverlayState();
+          const embeddedActive = useEmbeddedActive();
           return h("button", {
             type: "button",
-            className: "dit-input-trigger" + (ov.open ? " on" : ""),
-            title: `打开/收起原意进程树悬浮窗 (${SURFACE.shortcutLabel})`,
-            onClick: () => setOverlay((s) => ({ open: !s.open })),
+            className: "dit-input-trigger" + (ov.open || embeddedActive ? " on" : ""),
+            title: embeddedActive
+              ? "当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）"
+              : `打开/收起原意进程树悬浮窗 (${SURFACE.shortcutLabel})`,
+            onClick: () => {
+              if (embeddedActive) {
+                showToast("当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）", "info");
+                return;
+              }
+              setOverlay((s) => ({ open: !s.open }));
+            },
           }, "🌳 树");
         }
 
