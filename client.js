@@ -12,6 +12,7 @@
         const { useState, useEffect, useCallback, useRef, useMemo } = react;
 
         const PLUGIN_ID = "dsh-intent-tree";
+        const CLIENT_VERSION = "0.2.1";
         const API_BASE = "/dsh-intent-tree";
         const STORAGE_KEY = "dsh-intent-tree:ui-v1";
 
@@ -95,6 +96,7 @@
               }
             : { right: 20, top: 52 },
           opacity: typeof saved.opacity === "number" ? Math.max(0.3, Math.min(1, saved.opacity)) : 0.94,
+          fullscreen: false,
           toast: null,
         };
         const overlayListeners = new Set();
@@ -383,7 +385,17 @@
               }
               throw new Error(resp?.error || "无法拉起独立浮窗");
             } catch (e) {
-              showToast("拉起跨屏浮窗失败：" + String(e?.message || e), "err");
+              const rawMsg = String(e?.message || e);
+              if (/unknown route:\s*POST\s+\/popout|404\b/i.test(rawMsg)) {
+                const runningVer = clientMetaCache.health?.version || "旧版本";
+                showToast(
+                  `跨屏浮窗需要重启一次 DeepSeek Harness 以加载新版插件后端（当前后端为 ${runningVer}，仅刷新界面不会重载插件 Node 后端路由）。完全重启 DSH 后即可正常使用。`,
+                  "err",
+                  { phase: "需重启 DSH 加载新路由", durationMs: 16000 }
+                );
+              } else {
+                showToast("拉起跨屏浮窗失败：" + rawMsg, "err");
+              }
               return false;
             }
           }
@@ -588,7 +600,7 @@
               const resp = await apiJson("/bridge/release", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ text: payload, summary: String(summary || ""), targetMode: mode }),
+                body: JSON.stringify({ text: payload, summary: String(summaryLabel || ""), targetMode: mode }),
               });
               if (resp && resp.delivered > 0) {
                 showToast(mode === "quote" ? "已跨窗插入引用块到 DSH 当前对话" : "已跨窗写入 DSH 当前输入框", "ok");
@@ -1170,8 +1182,12 @@
   font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
+.dit-shell.dit-fullscreen-active,
 .dit-shell:fullscreen,
+.dit-shell:-webkit-full-screen,
+.dit-embedded.dit-fullscreen-active,
 .dit-embedded:fullscreen,
+.dit-embedded:-webkit-full-screen,
 .dit-fullscreen-fallback {
   position: fixed !important;
   inset: 0 !important;
@@ -1183,9 +1199,34 @@
   height: 100vh !important;
   max-width: 100vw !important;
   max-height: 100vh !important;
+  margin: 0 !important;
+  border: none !important;
   border-radius: 0 !important;
+  box-shadow: none !important;
   opacity: 1 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  transform: none !important;
+  background: var(--dsw-alias-bg-layer-1, #14161c) !important;
   z-index: 10055 !important;
+}
+.dit-shell.dit-fullscreen-active .dit-canvas-controls,
+.dit-shell.dit-fullscreen-active .dit-batch-bar,
+.dit-shell:fullscreen .dit-canvas-controls,
+.dit-shell:fullscreen .dit-batch-bar,
+.dit-embedded:fullscreen .dit-canvas-controls,
+.dit-embedded:fullscreen .dit-batch-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.dit-shell::backdrop,
+.dit-embedded::backdrop {
+  background: #14161c;
+}
+.dit-shell[data-dit-theme="light"]::backdrop,
+.dit-embedded[data-dit-theme="light"]::backdrop {
+  background: #f8fafc;
 }
 
 .dit-topbar {
@@ -1923,14 +1964,37 @@
           const [isFullscreen, setIsFullscreen] = useState(false);
           const [cssFullscreen, setCssFullscreen] = useState(false);
           const [topmost, setTopmost] = useState(() => Boolean(standaloneConfig?.defaultTopmost));
+          const isOverlayMode = !embedded && !standalone;
+          const activeFullscreen = isOverlayMode ? Boolean(ov.fullscreen) : Boolean(isFullscreen || cssFullscreen);
+
+          const exitAllFullscreen = useCallback(async () => {
+            if (typeof document !== "undefined") {
+              const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+              if (fsEl) {
+                try {
+                  if (typeof document.exitFullscreen === "function") await document.exitFullscreen();
+                  else if (typeof document.webkitExitFullscreen === "function") await document.webkitExitFullscreen();
+                } catch { /* ignore */ }
+              }
+            }
+            if (isOverlayMode) setOverlay({ fullscreen: false });
+            setCssFullscreen(false);
+            setIsFullscreen(false);
+          }, [isOverlayMode]);
 
           // Sync native Fullscreen API state (handles Esc key exit seamlessly!)
           useEffect(() => {
             if (typeof document === "undefined") return;
             const onFsChange = () => {
               const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
-              setIsFullscreen(Boolean(fsEl));
-              if (!fsEl) setCssFullscreen(false);
+              const on = Boolean(fsEl);
+              setIsFullscreen(on);
+              if (!on) {
+                setCssFullscreen(false);
+                if (isOverlayMode && overlayState.fullscreen) {
+                  setOverlay({ fullscreen: false });
+                }
+              }
             };
             document.addEventListener("fullscreenchange", onFsChange);
             document.addEventListener("webkitfullscreenchange", onFsChange);
@@ -1938,27 +2002,58 @@
               document.removeEventListener("fullscreenchange", onFsChange);
               document.removeEventListener("webkitfullscreenchange", onFsChange);
             };
-          }, []);
+          }, [isOverlayMode]);
+
+          // Allow Esc key to exit CSS fallback fullscreen as well
+          useEffect(() => {
+            if (!activeFullscreen) return;
+            const onEsc = (e) => {
+              if (e.key === "Escape" && typeof document !== "undefined" && !(document.fullscreenElement || document.webkitFullscreenElement)) {
+                if (isOverlayMode) setOverlay({ fullscreen: false });
+                setCssFullscreen(false);
+                setIsFullscreen(false);
+              }
+            };
+            window.addEventListener("keydown", onEsc);
+            return () => window.removeEventListener("keydown", onEsc);
+          }, [activeFullscreen, isOverlayMode]);
 
           const toggleFullscreen = useCallback(async () => {
             if (typeof document === "undefined") return;
             const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
-            if (fsEl) {
+            if (fsEl || activeFullscreen) {
+              await exitAllFullscreen();
+              return;
+            }
+            if (isOverlayMode) {
+              // Promote overlay shell directly to solid 100vw x 100vh via .dit-fullscreen-active (stripping
+              // backdrop-filter & opacity) BEFORE requesting fullscreen on documentElement. This avoids
+              // Chromium/Electron's top-layer blur bug when promoting a backdrop-filter + fractional-rect
+              // floating div into :fullscreen, keeps toasts visible above fullscreen, and restores cleanly on exit!
+              const shellEl = fullscreenTargetRef && fullscreenTargetRef.current;
+              if (shellEl && shellEl.classList) {
+                shellEl.classList.add("dit-fullscreen-active");
+                void shellEl.offsetWidth;
+              }
+              setOverlay({ fullscreen: true });
+              const docEl = document.documentElement;
               try {
-                if (typeof document.exitFullscreen === "function") await document.exitFullscreen();
-                else if (typeof document.webkitExitFullscreen === "function") await document.webkitExitFullscreen();
-              } catch { /* ignore */ }
-              setCssFullscreen(false);
-              setIsFullscreen(false);
+                if (docEl && typeof docEl.requestFullscreen === "function") {
+                  await docEl.requestFullscreen();
+                  setIsFullscreen(true);
+                  return;
+                }
+                if (docEl && typeof docEl.webkitRequestFullscreen === "function") {
+                  await docEl.webkitRequestFullscreen();
+                  setIsFullscreen(true);
+                  return;
+                }
+              } catch { /* stay in crisp CSS full-viewport fallback (ov.fullscreen = true) */ }
               return;
             }
-            if (cssFullscreen) {
-              setCssFullscreen(false);
-              return;
-            }
-            const target = (fullscreenTargetRef && fullscreenTargetRef.current)
-              || selfRootRef.current
-              || document.documentElement;
+            const target = standalone
+              ? document.documentElement
+              : (selfRootRef.current || document.documentElement);
             try {
               if (target && typeof target.requestFullscreen === "function") {
                 await target.requestFullscreen();
@@ -1972,7 +2067,7 @@
               }
             } catch { /* fall back to CSS full-viewport */ }
             setCssFullscreen(true);
-          }, [cssFullscreen, fullscreenTargetRef]);
+          }, [activeFullscreen, exitAllFullscreen, fullscreenTargetRef, isOverlayMode, standalone]);
 
           const toggleTopmost = useCallback(async () => {
             const next = !topmost;
@@ -1999,7 +2094,7 @@
           useEffect(() => {
             if (!embedded || standalone) return;
             embeddedMountCount += 1;
-            if (overlayState.open) setOverlay({ open: false });
+            if (overlayState.open || overlayState.fullscreen) setOverlay({ open: false, fullscreen: false });
             notifyEmbeddedChanged();
             return () => {
               embeddedMountCount = Math.max(0, embeddedMountCount - 1);
@@ -2073,10 +2168,10 @@
             return () => reportOpenListeners.delete(handler);
           }, [refreshErrors]);
 
-          // Canvas pan & zoom (restored from per-session view cache on reopen!)
+          // Canvas pan & zoom (restored from per-session view cache on reopen; default 100% for crisp ClearType text)
           const canvasRef = useRef(null);
           const [pan, setPan] = useState(() => initialView?.pan || { x: 20, y: 14 });
-          const [zoom, setZoom] = useState(() => typeof initialView?.zoom === "number" ? initialView.zoom : 0.92);
+          const [zoom, setZoom] = useState(() => typeof initialView?.zoom === "number" ? initialView.zoom : 1);
           const [panning, setPanning] = useState(false);
           const panStartRef = useRef(null);
 
@@ -2203,7 +2298,7 @@
             if (savedView) {
               positionedRef.current = Boolean(savedView.positioned);
               setPan(savedView.pan || { x: 20, y: 14 });
-              setZoom(typeof savedView.zoom === "number" ? savedView.zoom : 0.92);
+              setZoom(typeof savedView.zoom === "number" ? savedView.zoom : 1);
               setSelectedItem(savedView.selectedItem || null);
               setFilter(savedView.filter || "all");
               setViewMode(savedView.viewMode || "graph");
@@ -2288,7 +2383,7 @@
           }, [filter, queryLower]);
 
           // Keep live ref so rapid zoom/pan events always anchor around exact current viewport coords
-          const viewStateRef = useRef({ x: 20, y: 14, zoom: 0.92 });
+          const viewStateRef = useRef({ x: 20, y: 14, zoom: 1 });
           viewStateRef.current = { x: pan.x, y: pan.y, zoom };
 
           const clampPan = useCallback((x, y, z) => {
@@ -2297,16 +2392,30 @@
             const vh = (box && box.clientHeight) || 280;
             const contentW = Math.max(layout.width, 320) * z;
             const contentH = Math.max(layout.height, 180) * z;
-            // Ensure content can never fly completely outside viewport on zoom/pan
+            // Ensure content can never fly completely outside viewport on zoom/pan; integer px prevents subpixel text blur
             const minX = Math.min(24, vw - contentW - 48);
             const maxX = Math.max(24, vw - 140);
             const minY = Math.min(14, vh - contentH - 36);
             const maxY = Math.max(24, vh - 100);
             return {
-              x: Math.max(minX, Math.min(maxX, x)),
-              y: Math.max(minY, Math.min(maxY, y)),
+              x: Math.round(Math.max(minX, Math.min(maxX, x))),
+              y: Math.round(Math.max(minY, Math.min(maxY, y))),
             };
           }, [layout.width, layout.height]);
+
+          // Re-clamp integer pan cleanly whenever fullscreen state changes (prevents stale offset/blur on resize)
+          useEffect(() => {
+            if (typeof requestAnimationFrame !== "function") return;
+            const raf = requestAnimationFrame(() => {
+              const cur = viewStateRef.current;
+              const nextPan = clampPan(cur.x, cur.y, cur.zoom);
+              if (nextPan.x !== cur.x || nextPan.y !== cur.y) {
+                viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: cur.zoom };
+                setPan(nextPan);
+              }
+            });
+            return () => cancelAnimationFrame(raf);
+          }, [activeFullscreen, clampPan]);
 
           // Anchor-preserving zoom: keeps the exact node under viewport center (or mouse cursor) pinned in place!
           const zoomAt = useCallback((nextZoomRaw, anchorX, anchorY) => {
@@ -2337,7 +2446,7 @@
               if (it.x + it.w > rightmost.x + rightmost.w) rightmost = it;
             }
             const vw = box.clientWidth || 720;
-            const targetX = Math.min(24, vw - (rightmost.x + rightmost.w + 48) * z);
+            const targetX = Math.round(Math.min(24, vw - (rightmost.x + rightmost.w + 48) * z));
             const nextPan = { x: targetX, y: 14 };
             positionedRef.current = true;
             viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: z };
@@ -2483,8 +2592,8 @@
               if (!panStartRef.current) return;
               positionedRef.current = true;
               setPan({
-                x: panStartRef.current.px + (e.clientX - panStartRef.current.mx),
-                y: panStartRef.current.py + (e.clientY - panStartRef.current.my),
+                x: Math.round(panStartRef.current.px + (e.clientX - panStartRef.current.mx)),
+                y: Math.round(panStartRef.current.py + (e.clientY - panStartRef.current.my)),
               });
             };
             const onUp = () => setPanning(false);
@@ -2529,12 +2638,13 @@
           };
 
           /* ── Render Top Bar ── */
+          const canDragShell = !embedded && !standalone && !activeFullscreen;
           const topBar = h("div", {
-            className: "dit-topbar" + (!embedded ? " draggable" : ""),
-            title: !embedded ? "按住顶部空白处拖拽可自由移动窗口位置" : undefined,
-            onMouseDown: !embedded ? onDragStart : undefined,
+            className: "dit-topbar" + (canDragShell ? " draggable" : ""),
+            title: canDragShell ? "按住顶部空白处拖拽可自由移动窗口位置" : undefined,
+            onMouseDown: canDragShell ? onDragStart : undefined,
           },
-            !embedded ? h("span", { className: "dit-grip", title: "拖动移动窗口" }, "⋮⋮") : null,
+            canDragShell ? h("span", { className: "dit-grip", title: "拖动移动窗口" }, "⋮⋮") : null,
             h("span", { className: "dit-brand" },
               h("span", { className: "dit-pill-dot" + (analysisStatus.running ? " busy" : "") }),
               "原意进程树"
@@ -2709,57 +2819,62 @@
                       ? "弹出无边框独立窗口，可在整个电脑屏幕/副屏自由浮动并一键引用回 DSH"
                       : "弹出跨屏置顶浮窗（优先原生画中画，支持在整个电脑屏幕自由浮动）",
                     onClick: () => openScreenPopout(viewSid),
-                  }, "🪟 跨屏浮窗")
+                  }, "↗ 跨屏浮窗")
                 : null,
               h("button", {
                 type: "button",
-                className: "dit-btn" + (isFullscreen || cssFullscreen ? " active" : ""),
+                className: "dit-btn" + (activeFullscreen ? " active" : ""),
                 title: "一键铺满整个显示器全屏查看（按 Esc 退出全屏）",
                 onClick: toggleFullscreen,
-              }, isFullscreen || cssFullscreen ? "🗗 退出全屏" : "⛶ 全屏"),
+              }, activeFullscreen ? "✕ 退出全屏" : "⛶ 全屏"),
               !embedded && !standalone ? h(react.Fragment, null,
-                h("span", { className: "dit-sep" }),
-                h("label", {
-                  className: "dit-opacity-wrap",
-                  title: "调节悬浮窗透明度（30% ~ 100%）",
-                  onMouseDown: (e) => e.stopPropagation(),
-                },
-                  h("span", null, `透明 ${Math.round((ov.opacity ?? 0.94) * 100)}%`),
-                  h("input", {
-                    type: "range",
-                    className: "dit-opacity-slider",
-                    min: 30,
-                    max: 100,
-                    step: 2,
-                    value: Math.round((ov.opacity ?? 0.94) * 100),
-                    onChange: (e) => setOverlay({ opacity: Number(e.target.value) / 100 }),
-                  })
-                ),
-                h("button", {
-                  type: "button",
-                  className: "dit-btn" + (ov.mode === "quarter" ? " active" : ""),
-                  onClick: () => setOverlay({ mode: "quarter", dockHeightVh: 28 }),
-                }, "1/4屏"),
-                h("button", {
-                  type: "button",
-                  className: "dit-btn" + (ov.mode === "half" ? " active" : ""),
-                  onClick: () => setOverlay({ mode: "half", dockHeightVh: 48 }),
-                }, "上半屏"),
-                h("button", {
-                  type: "button",
-                  className: "dit-btn" + (ov.mode === "float" ? " active" : ""),
-                  onClick: () => setOverlay({ mode: "float" }),
-                }, "悬浮窗"),
-                h("button", {
-                  type: "button",
-                  className: "dit-btn" + (ov.mode === "wide" ? " active" : ""),
-                  onClick: () => setOverlay({ mode: "wide" }),
-                }, "大画布"),
+                !activeFullscreen ? h(react.Fragment, null,
+                  h("span", { className: "dit-sep" }),
+                  h("label", {
+                    className: "dit-opacity-wrap",
+                    title: "调节悬浮窗透明度（30% ~ 100%）",
+                    onMouseDown: (e) => e.stopPropagation(),
+                  },
+                    h("span", null, `透明 ${Math.round((ov.opacity ?? 0.94) * 100)}%`),
+                    h("input", {
+                      type: "range",
+                      className: "dit-opacity-slider",
+                      min: 30,
+                      max: 100,
+                      step: 2,
+                      value: Math.round((ov.opacity ?? 0.94) * 100),
+                      onChange: (e) => setOverlay({ opacity: Number(e.target.value) / 100 }),
+                    })
+                  ),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (ov.mode === "quarter" ? " active" : ""),
+                    onClick: () => setOverlay({ mode: "quarter", dockHeightVh: 28 }),
+                  }, "1/4屏"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (ov.mode === "half" ? " active" : ""),
+                    onClick: () => setOverlay({ mode: "half", dockHeightVh: 48 }),
+                  }, "上半屏"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (ov.mode === "float" ? " active" : ""),
+                    onClick: () => setOverlay({ mode: "float" }),
+                  }, "悬浮窗"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (ov.mode === "wide" ? " active" : ""),
+                    onClick: () => setOverlay({ mode: "wide" }),
+                  }, "大画布")
+                ) : null,
                 h("button", {
                   type: "button",
                   className: "dit-btn",
                   title: `收起为胶囊（${SURFACE.shortcutLabel}）`,
-                  onClick: () => setOverlay({ open: false }),
+                  onClick: async () => {
+                    if (activeFullscreen) await exitAllFullscreen();
+                    setOverlay({ open: false, fullscreen: false });
+                  },
                 }, "收起")
               ) : null
             )
@@ -2860,7 +2975,9 @@
                     style: {
                       width: layout.width,
                       height: layout.height,
-                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                      transform: Math.abs(zoom - 1) < 0.001
+                        ? `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`
+                        : `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px) scale(${zoom})`,
                     },
                   },
                     // Swimlane backgrounds (Lane 0 = Mainline, Lane 1+ = Side Branches)
@@ -3004,8 +3121,8 @@
                 type: "button",
                 className: "dit-btn",
                 style: { minWidth: 44, justifyContent: "center" },
-                title: "点击恢复 92% 默认比例（不丢失当前位置）",
-                onClick: () => zoomAt(0.92),
+                title: "点击恢复 100% 原始清晰比例（不丢失当前位置）",
+                onClick: () => zoomAt(1),
               }, Math.round(zoom * 100) + "%"),
               h("button", { type: "button", className: "dit-btn", title: "放大（锚定当前视口中心）", onClick: () => zoomAt(viewStateRef.current.zoom + 0.1) }, "+"),
               h("button", { type: "button", className: "dit-btn", onClick: () => { setPan({ x: 20, y: 14 }); } }, "起点"),
@@ -3837,7 +3954,16 @@
                   showToast("当前已在「原意树」原生标签页中（切回「对话」后可打开悬浮窗）", "info");
                   return;
                 }
-                setOverlay((s) => ({ open: !s.open }));
+                setOverlay((s) => {
+                  const nextOpen = !s.open;
+                  if (!nextOpen && typeof document !== "undefined" && (document.fullscreenElement || document.webkitFullscreenElement)) {
+                    try {
+                      if (typeof document.exitFullscreen === "function") document.exitFullscreen().catch(() => {});
+                      else if (typeof document.webkitExitFullscreen === "function") document.webkitExitFullscreen();
+                    } catch { /* ignore */ }
+                  }
+                  return { open: nextOpen, fullscreen: nextOpen ? s.fullscreen : false };
+                });
               }
             };
             window.addEventListener("keydown", onKey);
@@ -3974,30 +4100,36 @@
             );
           }
 
+          const isFs = Boolean(ov.fullscreen);
           const isDock = ov.mode === "quarter" || ov.mode === "half";
           const isFloat = ov.mode === "float";
-          const shellClass = "dit-shell " + (isDock ? "mode-dock" : isFloat ? "mode-float" : "mode-wide");
+          const shellClass = isFs
+            ? "dit-shell dit-fullscreen-active"
+            : ("dit-shell " + (isDock ? "mode-dock" : isFloat ? "mode-float" : "mode-wide"));
           const panelOpacity = Math.max(0.3, Math.min(1, Number(ov.opacity ?? 0.94)));
-          const shellStyle = isDock
-            ? {
-                height: `min(${ov.dockHeightVh || 30}vh, calc(100vh - ${SAFE_TOP_PX + 12}px))`,
-                opacity: panelOpacity,
-              }
-            : isFloat
-              ? {
-                  left: Math.max(6, Math.min(ov.floatRect.x, Math.max(12, window.innerWidth - 480))) + "px",
-                  top: Math.max(SAFE_TOP_PX, Math.min(ov.floatRect.y, Math.max(SAFE_TOP_PX, window.innerHeight - 220))) + "px",
-                  width: Math.min(ov.floatRect.w, window.innerWidth - 16) + "px",
-                  height: Math.min(ov.floatRect.h, window.innerHeight - SAFE_TOP_PX - 12) + "px",
+          const noBlurStyle = panelOpacity >= 0.99 ? { backdropFilter: "none", WebkitBackdropFilter: "none" } : {};
+          const shellStyle = isFs
+            ? { opacity: 1, backdropFilter: "none", WebkitBackdropFilter: "none" }
+            : isDock
+              ? Object.assign({
+                  height: `min(${ov.dockHeightVh || 30}vh, calc(100vh - ${SAFE_TOP_PX + 12}px))`,
                   opacity: panelOpacity,
-                }
-              : { opacity: panelOpacity };
+                }, noBlurStyle)
+              : isFloat
+                ? Object.assign({
+                    left: Math.max(6, Math.min(ov.floatRect.x, Math.max(12, window.innerWidth - 480))) + "px",
+                    top: Math.max(SAFE_TOP_PX, Math.min(ov.floatRect.y, Math.max(SAFE_TOP_PX, window.innerHeight - 220))) + "px",
+                    width: Math.min(ov.floatRect.w, window.innerWidth - 16) + "px",
+                    height: Math.min(ov.floatRect.h, window.innerHeight - SAFE_TOP_PX - 12) + "px",
+                    opacity: panelOpacity,
+                  }, noBlurStyle)
+                : Object.assign({ opacity: panelOpacity }, noBlurStyle);
 
           return h(react.Fragment, null,
             h("div", { ref: shellRootRef, className: shellClass, "data-dit-theme": detectLightTheme() ? "light" : "dark", style: shellStyle },
               h(SessionTreeWorkspace, { embedded: false, onDragStart: startFloatMove, fullscreenTargetRef: shellRootRef }),
-              isDock ? h("div", { className: "dit-resize-bottom", title: "拖拽调节悬浮区高度", onMouseDown: startDockResize }) : null,
-              isFloat ? h("div", { className: "dit-resize-corner", title: "拖拽调节窗口大小", onMouseDown: startFloatResize }) : null
+              !isFs && isDock ? h("div", { className: "dit-resize-bottom", title: "拖拽调节悬浮区高度", onMouseDown: startDockResize }) : null,
+              !isFs && isFloat ? h("div", { className: "dit-resize-corner", title: "拖拽调节窗口大小", onMouseDown: startFloatResize }) : null
             ),
             toastEl
           );
@@ -4019,7 +4151,16 @@
                 showToast("当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）", "info");
                 return;
               }
-              setOverlay((s) => ({ open: !s.open }));
+              setOverlay((s) => {
+                const nextOpen = !s.open;
+                if (!nextOpen && typeof document !== "undefined" && (document.fullscreenElement || document.webkitFullscreenElement)) {
+                  try {
+                    if (typeof document.exitFullscreen === "function") document.exitFullscreen().catch(() => {});
+                    else if (typeof document.webkitExitFullscreen === "function") document.webkitExitFullscreen();
+                  } catch { /* ignore */ }
+                }
+                return { open: nextOpen, fullscreen: nextOpen ? s.fullscreen : false };
+              });
             },
           }, "🌳 树");
         }

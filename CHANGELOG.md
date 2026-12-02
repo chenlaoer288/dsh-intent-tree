@@ -4,6 +4,20 @@
 
 ---
 
+## [0.2.1] - 2026-12-02
+
+> GitHub Release: [v0.2.1](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.2.1)
+
+### 修复 (Fixed)
+- **彻底修复从悬浮窗直接一键全屏时的画面模糊问题**：
+  - 全屏状态上提至 `SessionTreeOverlayHost`（`.dit-shell.dit-fullscreen-active`），改为对 `document.documentElement` 发起原生全屏，避免 Chromium / Electron 将携带 `backdrop-filter: blur(14px)`、`opacity < 1` 与固定像素尺寸的悬浮层直接推进 `:fullscreen` top-layer 导致的 GPU 合成模糊，且全屏期间 Toast 提示不再被遮挡；
+  - 全屏时强制剥离所有 `backdrop-filter` / `filter` / `box-shadow` / `border-radius` / 透明滑块与拖拽句柄，按 `Esc`、点击「退出全屏」或「收起」均可无残留恢复原悬浮窗尺寸与透明度；
+  - 默认画布缩放由 `92%` 调整为 `100%`（并在 `100%` 时省略 `scale(1)`），所有平移坐标 `pan.x / pan.y` 自动取整像素并在全屏切换后自动重对齐，彻底消除次像素字体发虚。
+- **修复跨屏独立浮窗内点击「引用释放」时的隐藏 `ReferenceError`**：修正 `releaseToCurrentSession` 中 `summary` 变量名笔误为 `summaryLabel`，确保跨屏浮窗通过 SSE 桥接实时回填到 DSH 主窗口输入框不再静默回退剪贴板。
+- **优化 `unknown route: POST /popout` 报错诊断提示**：当仅刷新前端页面而尚未重启 DeepSeek Harness 导致 Node 后端仍运行旧版本路由时，弹出明确的重启指引替代生硬的 404 路由报错。
+
+---
+
 ## [0.2.0] - 2026-12-02
 
 > GitHub Release: [v0.2.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.2.0)

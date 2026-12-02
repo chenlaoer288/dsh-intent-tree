@@ -565,6 +565,27 @@ test("standalone popout HTML, mini-react asset, popout token, and SSE quote-rele
     assert.equal(JSON.parse(relBody).delivered, 1);
     assert.ok(frames.some((f) => f.includes("恢复 T12 禁止吞 401")));
     if (closeCb) closeCb();
+
+    // 4. POST /popout rejects nested popout token with 403 (confirming /popout route is active)
+    let nestedStatus = 0, nestedBody = "";
+    await runtime.handleHttp(
+      Object.assign(Readable.from(["{}"]), {
+        method: "POST",
+        url: "/dsh-intent-tree/popout",
+        headers: { host: "127.0.0.1:43120" },
+        __ditAuthKind: "popout",
+      }),
+      { writeHead(s) { nestedStatus = s; }, end(b) { nestedBody = String(b || ""); } }
+    );
+    assert.equal(nestedStatus, 403);
+    assert.ok(nestedBody.includes("nested popouts"));
+
+    // 5. client.js clears backdrop-filter/opacity in fullscreen and passes summaryLabel cleanly in standalone bridge
+    const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
+    assert.ok(clientSrc.includes(".dit-shell.dit-fullscreen-active"));
+    assert.ok(clientSrc.includes("backdrop-filter: none !important"));
+    assert.ok(clientSrc.includes("summary: String(summaryLabel || \"\")"));
+    assert.ok(!clientSrc.includes("summary: String(summary || \"\")"));
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
