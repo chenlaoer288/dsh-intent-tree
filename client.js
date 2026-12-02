@@ -252,17 +252,35 @@
           return st;
         }
 
-        /* ── HTTP helper ── */
+        /* ── HTTP helper (supports both DSH cookie & standalone popout loopback token) ── */
+        function getPopoutToken() {
+          try {
+            return String((typeof window !== "undefined" && window.__DIT_STANDALONE__ && window.__DIT_STANDALONE__.popToken) || "").trim();
+          } catch {
+            return "";
+          }
+        }
+        function isStandaloneMode() {
+          try {
+            return Boolean(typeof window !== "undefined" && window.__DIT_STANDALONE__);
+          } catch {
+            return false;
+          }
+        }
+
         async function apiJson(subPath, init) {
           const url = new URL(API_BASE + subPath, window.location.origin).toString();
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), 60000);
           try {
+            const popTok = getPopoutToken();
+            const mergedHeaders = Object.assign({}, (init && init.headers) || {});
+            if (popTok) mergedHeaders["X-DIT-Popout-Token"] = popTok;
             const resp = await fetch(url, Object.assign({
               cache: "no-store",
               credentials: "same-origin",
               signal: ctrl.signal,
-            }, init || {}));
+            }, init || {}, { headers: mergedHeaders }));
             const txt = await resp.text();
             let data = null;
             try { data = txt ? JSON.parse(txt) : null; } catch {
@@ -277,8 +295,122 @@
           }
         }
 
+        let standaloneBridgeSessions = [];
+        let standaloneBridgeActiveSid = "";
+        const bridgeStateListeners = new Set();
+
+        async function syncHostBridgeState(activeSidOverride) {
+          if (isStandaloneMode()) return;
+          try {
+            const activeSid = activeSidOverride || getActiveSessionId() || "";
+            const { ordered } = readClientSessionCatalog();
+            const compact = ordered.slice(0, 80).map((s) => ({
+              sessionId: s.sessionId,
+              title: s.title,
+              cwd: s.cwd,
+              updatedAt: s.updatedAt,
+            }));
+            await apiJson("/bridge/state", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                activeSessionId: activeSid,
+                sessions: compact,
+                theme: detectLightTheme() ? "light" : "dark",
+              }),
+            });
+          } catch { /* non-fatal */ }
+        }
+
+        let activePipWindow = null;
+        async function openScreenPopout(currentSid) {
+          const sid = currentSid || getActiveSessionId() || "";
+          const theme = detectLightTheme() ? "light" : "dark";
+          await syncHostBridgeState(sid);
+
+          // 1. Web browser with Document Picture-in-Picture (true OS Always-On-Top over ALL apps!)
+          if (!SURFACE.isElectron && typeof window !== "undefined" && window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === "function") {
+            try {
+              if (activePipWindow && !activePipWindow.closed) {
+                activePipWindow.focus();
+                return true;
+              }
+              const pipWin = await window.documentPictureInPicture.requestWindow({ width: 1040, height: 580 });
+              activePipWindow = pipWin;
+              pipWin.document.title = "原意进程树 · 跨屏置顶浮窗";
+              pipWin.document.body.style.margin = "0";
+              pipWin.document.body.style.overflow = "hidden";
+              pipWin.document.body.style.background = theme === "light" ? "#f8fafc" : "#14161c";
+              const iframe = pipWin.document.createElement("iframe");
+              const q = new URLSearchParams();
+              if (sid) q.set("sessionId", sid);
+              q.set("theme", theme);
+              q.set("pip", "1");
+              iframe.src = new URL(API_BASE + "/standalone?" + q.toString(), window.location.origin).toString();
+              iframe.style.cssText = "border:0;width:100vw;height:100vh;display:block;";
+              iframe.setAttribute("allow", "fullscreen; clipboard-write");
+              pipWin.document.body.appendChild(iframe);
+              setOverlay({ open: false });
+              showToast("已弹出系统级始终置顶浮窗（可在整个电脑屏幕自由拖动）", "ok");
+              return true;
+            } catch { /* fall through to Desktop / popup */ }
+          }
+
+          // 2. Desktop Electron (Windows / macOS / Linux): spawn native toolbar-free `--app` OS window via Host
+          if (SURFACE.isElectron) {
+            try {
+              const resp = await apiJson("/popout", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  sessionId: sid,
+                  theme,
+                  width: 1120,
+                  height: 660,
+                  alwaysOnTop: true,
+                }),
+              });
+              if (resp && resp.launched) {
+                setOverlay({ open: false });
+                showToast(
+                  resp.topmostSupported
+                    ? `已拉起跨屏独立浮窗（${resp.browser || "独立窗口"}，已默认置顶，可在全屏/副屏自由拖拽并一键引用回 DSH）`
+                    : `已拉起跨屏独立窗口（${resp.browser || "独立窗口"}，可在整个屏幕/副屏自由拖拽并一键引用回 DSH）`,
+                  "ok",
+                  { durationMs: 5500 }
+                );
+                return true;
+              }
+              throw new Error(resp?.error || "无法拉起独立浮窗");
+            } catch (e) {
+              showToast("拉起跨屏浮窗失败：" + String(e?.message || e), "err");
+              return false;
+            }
+          }
+
+          // 3. Fallback for browsers without Document PiP (Firefox / Safari): standard OS popup window
+          try {
+            const q = new URLSearchParams();
+            if (sid) q.set("sessionId", sid);
+            q.set("theme", theme);
+            const url = new URL(API_BASE + "/standalone?" + q.toString(), window.location.origin).toString();
+            const w = window.open(url, "dsh-intent-tree-popout", "popup=yes,width=1120,height=660,resizable=yes");
+            if (w) {
+              setOverlay({ open: false });
+              showToast("已打开跨屏独立浮窗（可拖出主窗口到屏幕任意位置）", "ok");
+              return true;
+            }
+            showToast("浏览器拦截了独立弹窗，请在地址栏允许弹窗后重试", "warn");
+            return false;
+          } catch (e) {
+            showToast("打开跨屏浮窗失败：" + String(e?.message || e), "err");
+            return false;
+          }
+        }
+
         /* ── Active Session & Composer Bridge (verified on DSH 0.2.2-rc.5) ── */
         function getActiveSessionId() {
+          if (standaloneBridgeActiveSid) return standaloneBridgeActiveSid;
           try {
             const sel = hostWorkspace && hostWorkspace.selection && typeof hostWorkspace.selection.getSnapshot === "function"
               ? hostWorkspace.selection.getSnapshot()
@@ -292,6 +424,16 @@
             if (snap && typeof snap.current === "string" && snap.current) return snap.current;
           } catch { /* ignore */ }
           try {
+            const sp = typeof window !== "undefined" && window.location && window.location.search
+              ? new URLSearchParams(window.location.search).get("sessionId")
+              : "";
+            if (sp) return sp;
+          } catch { /* ignore */ }
+          try {
+            const bootSid = typeof window !== "undefined" && window.__DIT_STANDALONE__ && window.__DIT_STANDALONE__.sessionId;
+            if (bootSid) return String(bootSid);
+          } catch { /* ignore */ }
+          try {
             const m = String(window.location.pathname || window.location.hash || "").match(/session-[a-zA-Z0-9_-]+/);
             if (m) return m[0];
           } catch { /* ignore */ }
@@ -299,12 +441,29 @@
         }
 
         /**
-         * Read real session titles directly from DSH Client SessionController (`ctx.sessions.list`).
-         * Guarantees exact sidebar titles (e.g. "Refactor auth token refresh") instead of workspace folder names ("workspace").
+         * Read real session titles directly from DSH Client SessionController (`ctx.sessions.list`),
+         * or from the live SSE bridge in standalone screen-wide popout mode.
          */
         function readClientSessionCatalog() {
           const byId = new Map();
           const ordered = [];
+          if (Array.isArray(standaloneBridgeSessions) && standaloneBridgeSessions.length > 0 && !hostSessions) {
+            for (const row of standaloneBridgeSessions) {
+              if (!row || !row.sessionId) continue;
+              const item = {
+                sessionId: String(row.sessionId),
+                title: String(row.title || ""),
+                cwd: String(row.cwd || ""),
+                origin: "user",
+                blank: false,
+                updatedAt: Number(row.updatedAt || 0),
+                running: false,
+              };
+              byId.set(item.sessionId, item);
+              ordered.push(item);
+            }
+            return { byId, ordered };
+          }
           try {
             const snap = hostSessions && hostSessions.list && typeof hostSessions.list.getSnapshot === "function"
               ? hostSessions.list.getSnapshot()
@@ -422,6 +581,30 @@
           }
 
           const targetSid = getActiveSessionId();
+
+          // Standalone screen-wide popout window: relay quote/draft release straight back into DSH main window via SSE bridge!
+          if (isStandaloneMode()) {
+            try {
+              const resp = await apiJson("/bridge/release", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ text: payload, summary: String(summary || ""), targetMode: mode }),
+              });
+              if (resp && resp.delivered > 0) {
+                showToast(mode === "quote" ? "已跨窗插入引用块到 DSH 当前对话" : "已跨窗写入 DSH 当前输入框", "ok");
+                return true;
+              }
+            } catch { /* fall through to clipboard */ }
+            try {
+              await navigator.clipboard.writeText(payload);
+              showToast("未检测到在线的 DSH 主窗口，已复制到剪贴板（Ctrl+V 粘贴）", "warn");
+              return true;
+            } catch {
+              showToast("跨窗传递失败且剪贴板不可用，请切换到 DSH 主窗口", "err");
+              return false;
+            }
+          }
+
           const input = getConversationInput(targetSid);
 
           if (mode === "quote" && input && typeof input.insertQuote === "function") {
@@ -928,6 +1111,14 @@
   --dit-ok-text: #34d399;
 }
 .dit-shell[data-dit-theme="light"], .dit-embedded[data-dit-theme="light"] {
+  --dsw-alias-bg-layer-1: #f8fafc;
+  --dsw-alias-bg-layer-2: #ffffff;
+  --dsw-alias-bg-hover: rgba(15,23,42,0.06);
+  --dsw-alias-label-primary: #0f172a;
+  --dsw-alias-label-secondary: #475569;
+  --dsw-alias-border-l1: rgba(15,23,42,0.12);
+  --dsw-alias-border-l2: rgba(15,23,42,0.2);
+  --dsw-alias-border-l3: rgba(15,23,42,0.34);
   --dit-accent-text: #1d4ed8;
   --dit-side-text: #6d28d9;
   --dit-warn-text: #b45309;
@@ -978,6 +1169,23 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
+}
+.dit-shell:fullscreen,
+.dit-embedded:fullscreen,
+.dit-fullscreen-fallback {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: 100vw !important;
+  max-height: 100vh !important;
+  border-radius: 0 !important;
+  opacity: 1 !important;
+  z-index: 10055 !important;
 }
 
 .dit-topbar {
@@ -1707,14 +1915,89 @@
           return lines.join("\n");
         }
 
-        /* ── Main Interactive Workspace (used in BOTH Overlay & Conversation Tab) ── */
-        function SessionTreeWorkspace({ embedded, propSessionId, onDragStart }) {
+        /* ── Main Interactive Workspace (used in Overlay, Native Conversation Tab & Standalone Popout Window) ── */
+        function SessionTreeWorkspace({ embedded, standalone, standaloneConfig, propSessionId, onDragStart, fullscreenTargetRef }) {
           useInjectCss();
           const ov = useOverlayState();
+          const selfRootRef = useRef(null);
+          const [isFullscreen, setIsFullscreen] = useState(false);
+          const [cssFullscreen, setCssFullscreen] = useState(false);
+          const [topmost, setTopmost] = useState(() => Boolean(standaloneConfig?.defaultTopmost));
+
+          // Sync native Fullscreen API state (handles Esc key exit seamlessly!)
+          useEffect(() => {
+            if (typeof document === "undefined") return;
+            const onFsChange = () => {
+              const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+              setIsFullscreen(Boolean(fsEl));
+              if (!fsEl) setCssFullscreen(false);
+            };
+            document.addEventListener("fullscreenchange", onFsChange);
+            document.addEventListener("webkitfullscreenchange", onFsChange);
+            return () => {
+              document.removeEventListener("fullscreenchange", onFsChange);
+              document.removeEventListener("webkitfullscreenchange", onFsChange);
+            };
+          }, []);
+
+          const toggleFullscreen = useCallback(async () => {
+            if (typeof document === "undefined") return;
+            const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+            if (fsEl) {
+              try {
+                if (typeof document.exitFullscreen === "function") await document.exitFullscreen();
+                else if (typeof document.webkitExitFullscreen === "function") await document.webkitExitFullscreen();
+              } catch { /* ignore */ }
+              setCssFullscreen(false);
+              setIsFullscreen(false);
+              return;
+            }
+            if (cssFullscreen) {
+              setCssFullscreen(false);
+              return;
+            }
+            const target = (fullscreenTargetRef && fullscreenTargetRef.current)
+              || selfRootRef.current
+              || document.documentElement;
+            try {
+              if (target && typeof target.requestFullscreen === "function") {
+                await target.requestFullscreen();
+                setIsFullscreen(true);
+                return;
+              }
+              if (target && typeof target.webkitRequestFullscreen === "function") {
+                await target.webkitRequestFullscreen();
+                setIsFullscreen(true);
+                return;
+              }
+            } catch { /* fall back to CSS full-viewport */ }
+            setCssFullscreen(true);
+          }, [cssFullscreen, fullscreenTargetRef]);
+
+          const toggleTopmost = useCallback(async () => {
+            const next = !topmost;
+            try {
+              const resp = await apiJson("/popout/topmost", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ enabled: next }),
+              });
+              if (resp && resp.ok) {
+                setTopmost(next);
+                showToast(next ? "已开启跨屏窗口始终置顶" : "已取消窗口置顶", "ok");
+              } else if (resp && resp.supported === false) {
+                showToast("当前系统暂不支持程序置顶，可使用系统窗口置顶或浏览器画中画", "warn");
+              } else {
+                showToast("置顶切换未生效，请重试", "warn");
+              }
+            } catch (e) {
+              showToast("切换置顶失败：" + String(e?.message || e), "err");
+            }
+          }, [topmost]);
 
           // Mutual exclusion: while native `原意树` tab is mounted, auto-collapse & suppress floating overlay
           useEffect(() => {
-            if (!embedded) return;
+            if (!embedded || standalone) return;
             embeddedMountCount += 1;
             if (overlayState.open) setOverlay({ open: false });
             notifyEmbeddedChanged();
@@ -1722,7 +2005,7 @@
               embeddedMountCount = Math.max(0, embeddedMountCount - 1);
               notifyEmbeddedChanged();
             };
-          }, [embedded]);
+          }, [embedded, standalone]);
 
           const initialSid = propSessionId || getActiveSessionId();
           const initialCachedTree = initialSid ? clientTreeCache.get(initialSid)?.tree || null : null;
@@ -1866,9 +2149,9 @@
             }
           }, [viewSid]);
 
-          // Keep session titles fresh when DSH sidebar session list loads/updates asynchronously
+          // Keep session titles fresh when DSH sidebar session list or SSE bridge updates asynchronously
           useEffect(() => {
-            const iv = setInterval(() => {
+            const syncTitles = () => {
               setSessions((prev) => {
                 const next = mergeSessionLists(prev, getActiveSessionId());
                 if (next.length !== prev.length) return next;
@@ -1877,8 +2160,13 @@
                 }
                 return prev;
               });
-            }, 2200);
-            return () => clearInterval(iv);
+            };
+            bridgeStateListeners.add(syncTitles);
+            const iv = setInterval(syncTitles, 2200);
+            return () => {
+              bridgeStateListeners.delete(syncTitles);
+              clearInterval(iv);
+            };
           }, []);
 
           useEffect(() => {
@@ -2303,6 +2591,9 @@
               },
             },
               h("option", { value: "" }, "提炼模型：自动优选"),
+              selectedModelKey && !models.some((m) => (m.provider + "::" + m.model) === selectedModelKey)
+                ? h("option", { key: "__saved__", value: selectedModelKey }, selectedModelKey.replace("::", " / "))
+                : null,
               models.map((m) => h("option", { key: m.provider + "::" + m.model, value: m.provider + "::" + m.model },
                 `${m.providerName} / ${m.modelName}`
               ))
@@ -2389,7 +2680,7 @@
               onClick: () => { loadTree(viewSid, Boolean(tree), true); refreshMeta(); },
             }, loading ? "刷新中…" : "刷新"),
 
-            // Right side: layout mode switches when inside floating overlay
+            // Right side: view switch + fullscreen + screen-wide popout + overlay sizing
             h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 } },
               h("button", {
                 type: "button",
@@ -2401,7 +2692,32 @@
                 className: "dit-btn" + (viewMode === "list" ? " active" : ""),
                 onClick: () => setViewMode("list"),
               }, "清单"),
-              !embedded ? h(react.Fragment, null,
+              h("span", { className: "dit-sep" }),
+              standalone && standaloneConfig?.topmostSupported
+                ? h("button", {
+                    type: "button",
+                    className: "dit-btn" + (topmost ? " active" : ""),
+                    title: "切换跨屏浮窗是否始终置顶在所有应用上方（Windows 原生置顶）",
+                    onClick: toggleTopmost,
+                  }, topmost ? "📌 已置顶" : "📌 置顶")
+                : null,
+              !standalone
+                ? h("button", {
+                    type: "button",
+                    className: "dit-btn",
+                    title: SURFACE.isElectron
+                      ? "弹出无边框独立窗口，可在整个电脑屏幕/副屏自由浮动并一键引用回 DSH"
+                      : "弹出跨屏置顶浮窗（优先原生画中画，支持在整个电脑屏幕自由浮动）",
+                    onClick: () => openScreenPopout(viewSid),
+                  }, "🪟 跨屏浮窗")
+                : null,
+              h("button", {
+                type: "button",
+                className: "dit-btn" + (isFullscreen || cssFullscreen ? " active" : ""),
+                title: "一键铺满整个显示器全屏查看（按 Esc 退出全屏）",
+                onClick: toggleFullscreen,
+              }, isFullscreen || cssFullscreen ? "🗗 退出全屏" : "⛶ 全屏"),
+              !embedded && !standalone ? h(react.Fragment, null,
                 h("span", { className: "dit-sep" }),
                 h("label", {
                   className: "dit-opacity-wrap",
@@ -3336,7 +3652,13 @@
           }
 
           const ditTheme = detectLightTheme() ? "light" : "dark";
-          return h("div", { className: embedded ? "dit-embedded" : undefined, "data-dit-theme": embedded ? ditTheme : undefined, style: embedded ? undefined : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0, minWidth: 0 } },
+          const rootClass = (embedded ? "dit-embedded" : "") + (cssFullscreen ? " dit-fullscreen-fallback" : "");
+          return h("div", {
+            ref: selfRootRef,
+            className: rootClass.trim() || undefined,
+            "data-dit-theme": embedded || standalone ? ditTheme : undefined,
+            style: embedded ? undefined : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0, minWidth: 0 },
+          },
             topBar,
             subBar,
             h("div", { className: "dit-body" },
@@ -3348,13 +3670,123 @@
           );
         }
 
+        function renderToastElement(toast) {
+          if (!toast) return null;
+          return h("div", { className: "dit-toast" + (toast.kind === "err" ? " err" : toast.kind === "warn" ? " warn" : "") },
+            h("span", { className: "dit-toast-text" }, toast.text),
+            toast.actionLabel && toast.actionTab
+              ? h("button", {
+                  type: "button",
+                  className: "dit-toast-btn",
+                  onClick: () => {
+                    const tab = toast.actionTab;
+                    dismissToast();
+                    requestOpenReportTab(tab);
+                  },
+                }, toast.actionLabel)
+              : null,
+            h("button", {
+              type: "button",
+              className: "dit-toast-btn",
+              style: { padding: "2px 6px" },
+              title: "关闭提示",
+              onClick: dismissToast,
+            }, "✕")
+          );
+        }
+
+        /* ── Standalone Screen-Wide Floating Window Root (/dsh-intent-tree/standalone) ── */
+        function StandalonePopoutApp(config) {
+          useInjectCss();
+          const ov = useOverlayState();
+          const [bridgeSid, setBridgeSid] = useState(() => String(config?.sessionId || ""));
+
+          // Subscribe to live host-state events from the main DSH window (active session + real sidebar titles)
+          useEffect(() => {
+            if (typeof EventSource === "undefined") return;
+            const popTok = getPopoutToken();
+            const qs = popTok ? `?role=popout&popToken=${encodeURIComponent(popTok)}` : "?role=popout";
+            const es = new EventSource(API_BASE + "/bridge/stream" + qs);
+            es.onmessage = (ev) => {
+              try {
+                const msg = JSON.parse(ev.data || "{}");
+                if (msg && msg.type === "host-state") {
+                  if (Array.isArray(msg.sessions) && msg.sessions.length > 0) {
+                    standaloneBridgeSessions = msg.sessions;
+                  }
+                  if (msg.activeSessionId) {
+                    standaloneBridgeActiveSid = msg.activeSessionId;
+                    setBridgeSid(msg.activeSessionId);
+                  }
+                  if (msg.theme === "light" || msg.theme === "dark") {
+                    try {
+                      document.documentElement.setAttribute("data-theme", msg.theme);
+                      document.body.setAttribute("data-theme", msg.theme);
+                    } catch { /* ignore */ }
+                  }
+                  for (const fn of bridgeStateListeners) {
+                    try { fn(msg); } catch { /* ignore */ }
+                  }
+                }
+              } catch { /* ignore */ }
+            };
+            return () => { try { es.close(); } catch { /* ignore */ } };
+          }, []);
+
+          return h(react.Fragment, null,
+            h(SessionTreeWorkspace, {
+              embedded: true,
+              standalone: true,
+              standaloneConfig: config || {},
+              propSessionId: bridgeSid || undefined,
+            }),
+            renderToastElement(ov.toast)
+          );
+        }
+
         /* ── Floating Overlay Host (shell.overlay): Collapsible Pill + Resizable Dock/Float Window ── */
         function SessionTreeOverlayHost() {
           useInjectCss();
           const ov = useOverlayState();
           const embeddedActive = useEmbeddedActive();
           const [miniStat, setMiniStat] = useState({ turns: 0, compactions: 0, running: false });
-          const dragRef = useRef(null);
+          const shellRootRef = useRef(null);
+
+          // Two-way SSE Host Bridge: receives quote/draft releases from standalone screen-wide floating windows
+          // and pushes active session + sidebar titles whenever you switch sessions in DSH!
+          useEffect(() => {
+            if (isStandaloneMode() || typeof EventSource === "undefined") return;
+            let es = null;
+            try {
+              es = new EventSource(API_BASE + "/bridge/stream?role=host");
+              es.onmessage = (ev) => {
+                try {
+                  const msg = JSON.parse(ev.data || "{}");
+                  if (msg && msg.type === "release" && msg.text) {
+                    releaseToCurrentSession(msg.text, msg.summary || "", msg.targetMode || "quote");
+                  }
+                } catch { /* ignore */ }
+              };
+            } catch { /* ignore */ }
+
+            let lastSyncedSid = "";
+            let lastSyncedCount = -1;
+            const syncIv = setInterval(() => {
+              const sid = getActiveSessionId();
+              const { ordered } = readClientSessionCatalog();
+              if ((sid && sid !== lastSyncedSid) || ordered.length !== lastSyncedCount) {
+                lastSyncedSid = sid;
+                lastSyncedCount = ordered.length;
+                syncHostBridgeState(sid);
+              }
+            }, 2200);
+            syncHostBridgeState();
+
+            return () => {
+              clearInterval(syncIv);
+              try { if (es) es.close(); } catch { /* ignore */ }
+            };
+          }, []);
 
           // Lightweight badge refresh & instant-open cache pre-warm when collapsed
           useEffect(() => {
@@ -3514,29 +3946,7 @@
             window.addEventListener("mouseup", onUp);
           };
 
-          const toastEl = ov.toast
-            ? h("div", { className: "dit-toast" + (ov.toast.kind === "err" ? " err" : ov.toast.kind === "warn" ? " warn" : "") },
-                h("span", { className: "dit-toast-text" }, ov.toast.text),
-                ov.toast.actionLabel && ov.toast.actionTab
-                  ? h("button", {
-                      type: "button",
-                      className: "dit-toast-btn",
-                      onClick: () => {
-                        const tab = ov.toast.actionTab;
-                        dismissToast();
-                        requestOpenReportTab(tab);
-                      },
-                    }, ov.toast.actionLabel)
-                  : null,
-                h("button", {
-                  type: "button",
-                  className: "dit-toast-btn",
-                  style: { padding: "2px 6px" },
-                  title: "关闭提示",
-                  onClick: dismissToast,
-                }, "✕")
-              )
-            : null;
+          const toastEl = renderToastElement(ov.toast);
 
           // When native `原意树` tab is currently open, suppress both floating pill & floating window (no duplicate UI!)
           if (embeddedActive) {
@@ -3584,8 +3994,8 @@
               : { opacity: panelOpacity };
 
           return h(react.Fragment, null,
-            h("div", { className: shellClass, "data-dit-theme": detectLightTheme() ? "light" : "dark", style: shellStyle },
-              h(SessionTreeWorkspace, { embedded: false, onDragStart: startFloatMove }),
+            h("div", { ref: shellRootRef, className: shellClass, "data-dit-theme": detectLightTheme() ? "light" : "dark", style: shellStyle },
+              h(SessionTreeWorkspace, { embedded: false, onDragStart: startFloatMove, fullscreenTargetRef: shellRootRef }),
               isDock ? h("div", { className: "dit-resize-bottom", title: "拖拽调节悬浮区高度", onMouseDown: startDockResize }) : null,
               isFloat ? h("div", { className: "dit-resize-corner", title: "拖拽调节窗口大小", onMouseDown: startFloatResize }) : null
             ),
@@ -3663,7 +4073,7 @@
         exports.name = PLUGIN_ID;
         exports.inject = ["slots"];
         exports.apply = apply;
-        exports.__test = { computeWorkflowLayout, formatNodeRecall, formatBatchRecall, reclassifyHeuristicTreeIfNeeded, detectSurfaceInfo, SessionTreeWorkspace, CSS };
+        exports.__test = { computeWorkflowLayout, formatNodeRecall, formatBatchRecall, reclassifyHeuristicTreeIfNeeded, detectSurfaceInfo, SessionTreeWorkspace, StandalonePopoutApp, CSS };
         return module.exports;
       },
     });

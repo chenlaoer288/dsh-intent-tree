@@ -494,3 +494,78 @@ test("extractJsonPayload recovers loose & truncated JSON, reasoningEffort valida
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("standalone popout HTML, mini-react asset, popout token, and SSE quote-release bridge work end-to-end", async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-pop-"));
+  try {
+    const store = new IntentTreeStore(tmpDir);
+    const runtime = createIntentTreeRuntime({
+      store,
+      getLlm: () => null,
+      getSessions: () => ({ list: () => [], get: () => undefined }),
+      getSessionQuery: () => undefined,
+    });
+
+    const tok = runtime.mintPopoutToken();
+    assert.equal(runtime.verifyPopoutToken(tok), true);
+    assert.equal(runtime.verifyPopoutToken("bad-token"), false);
+
+    // 1. Standalone HTML page
+    let st = 0, headers = {}, html = "";
+    await runtime.handleHttp(
+      Object.assign(Readable.from([]), {
+        method: "GET",
+        url: `/dsh-intent-tree/standalone?popToken=${tok}&sessionId=s-1&theme=dark`,
+        headers: { host: "127.0.0.1:43120" },
+      }),
+      { writeHead(s, h) { st = s; headers = h; }, end(b) { html = String(b || ""); } }
+    );
+    assert.equal(st, 200);
+    assert.ok(String(headers["Set-Cookie"] || "").includes("dit_pop_token="));
+    assert.ok(html.includes("StandalonePopoutApp"));
+    assert.ok(html.includes("/dsh-intent-tree/mini-react.js"));
+
+    // 2. mini-react.js delivery
+    let jsStatus = 0, jsBody = "";
+    await runtime.handleHttp(
+      Object.assign(Readable.from([]), { method: "GET", url: "/dsh-intent-tree/mini-react.js", headers: { host: "127.0.0.1:43120" } }),
+      { writeHead(s) { jsStatus = s; }, end(b) { jsBody = String(b || ""); } }
+    );
+    assert.equal(jsStatus, 200);
+    assert.ok(jsBody.includes("__DIT_MINI_REACT__"));
+
+    // 3. SSE host bridge receives release pushed from standalone window
+    const frames = [];
+    let closeCb = null;
+    await runtime.handleHttp(
+      Object.assign(Readable.from([]), {
+        method: "GET",
+        url: "/dsh-intent-tree/bridge/stream?role=host",
+        headers: { host: "127.0.0.1:43120" },
+        on(ev, fn) { if (ev === "close") closeCb = fn; },
+      }),
+      {
+        writeHead() {},
+        write(chunk) { frames.push(String(chunk)); },
+        end() {},
+      }
+    );
+
+    let relStatus = 0, relBody = "";
+    const payload = JSON.stringify({ text: "恢复 T12 禁止吞 401", summary: "T12", targetMode: "quote" });
+    await runtime.handleHttp(
+      Object.assign(Readable.from([payload]), {
+        method: "POST",
+        url: "/dsh-intent-tree/bridge/release",
+        headers: { host: "127.0.0.1:43120" },
+      }),
+      { writeHead(s) { relStatus = s; }, end(b) { relBody = String(b || ""); } }
+    );
+    assert.equal(relStatus, 200);
+    assert.equal(JSON.parse(relBody).delivered, 1);
+    assert.ok(frames.some((f) => f.includes("恢复 T12 禁止吞 401")));
+    if (closeCb) closeCb();
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -23,6 +23,8 @@ jobs:
           node --check lib/extractor.js
           node --check lib/store.js
           node --check lib/analyzer.js
+          node --check lib/popout.js
+          node --check lib/mini-react.js
           node --check lib/index.js
           node --check client.js
           node --check scripts/install.mjs
