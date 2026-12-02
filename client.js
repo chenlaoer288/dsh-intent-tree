@@ -136,6 +136,54 @@
         const clientTreeCache = new Map(); // sessionId -> { tree, fetchedAt }
         const clientViewCache = new Map(); // sessionId -> { pan, zoom, selectedItem, filter, viewMode }
         let clientMetaCache = { health: null, sessions: [], errors: [], fetchedAt: 0 };
+        const errorLogListeners = new Set();
+
+        function setSharedErrors(list) {
+          const arr = Array.isArray(list) ? list.slice(0, 50) : [];
+          clientMetaCache.errors = arr;
+          for (const fn of errorLogListeners) {
+            try { fn(arr); } catch { /* ignore */ }
+          }
+        }
+
+        function mergeServerAndLocalErrors(serverList) {
+          const out = [];
+          const seen = new Set();
+          for (const item of [...(serverList || []), ...(clientMetaCache.errors || [])]) {
+            if (!item || !item.message) continue;
+            const key = `${item.phase || ""}|${String(item.message).slice(0, 80)}|${Math.floor(Number(item.time || 0) / 5000)}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push(item);
+          }
+          out.sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+          return out.slice(0, 50);
+        }
+
+        function recordClientError(entry, persistRemote = true) {
+          const item = {
+            id: `cl-err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            time: Date.now(),
+            sessionId: String(entry?.sessionId || getActiveSessionId() || ""),
+            sessionTitle: String(entry?.sessionTitle || ""),
+            phase: String(entry?.phase || "客户端提示"),
+            model: String(entry?.model || ""),
+            reasoningEffort: String(entry?.reasoningEffort || ""),
+            finishReason: String(entry?.finishReason || ""),
+            message: String(entry?.message || "未知错误").slice(0, 800),
+            rawPreview: String(entry?.rawPreview || "").slice(0, 1600),
+          };
+          setSharedErrors(mergeServerAndLocalErrors([item]));
+          if (persistRemote) {
+            apiJson("/errors", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(item),
+            }).then((resp) => {
+              if (Array.isArray(resp?.errors)) setSharedErrors(mergeServerAndLocalErrors(resp.errors));
+            }).catch(() => { /* keep in memory even if Host unavailable */ });
+          }
+        }
 
         function putClientTreeCache(sid, rawTree) {
           if (!sid || !rawTree) return null;
@@ -167,12 +215,22 @@
         function showToast(text, kind, opts) {
           if (toastTimer) clearTimeout(toastTimer);
           const k = kind || "info";
+          const msg = String(text || "");
+          if (k === "err" && !opts?.skipLog) {
+            recordClientError({
+              phase: opts?.phase || "插件报错",
+              message: msg,
+              sessionTitle: opts?.sessionTitle || "",
+              model: opts?.model || "",
+              reasoningEffort: opts?.reasoningEffort || "",
+            }, opts?.persistRemote !== false);
+          }
           const duration = typeof opts?.durationMs === "number"
             ? opts.durationMs
             : (k === "err" ? 14000 : k === "warn" ? 6000 : 3400);
           setOverlay({
             toast: {
-              text: String(text || ""),
+              text: msg,
               kind: k,
               actionLabel: opts?.actionLabel || (k === "err" ? "查看报错日志" : ""),
               actionTab: opts?.actionTab || (k === "err" ? "errors" : ""),
@@ -198,7 +256,7 @@
         async function apiJson(subPath, init) {
           const url = new URL(API_BASE + subPath, window.location.origin).toString();
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 30000);
+          const timer = setTimeout(() => ctrl.abort(), 60000);
           try {
             const resp = await fetch(url, Object.assign({
               cache: "no-store",
@@ -1712,9 +1770,14 @@
             try {
               const eData = await apiJson("/errors?limit=50");
               const list = Array.isArray(eData?.errors) ? eData.errors : [];
-              clientMetaCache.errors = list;
-              setErrorLogs(list);
-            } catch { /* ignore */ }
+              setSharedErrors(mergeServerAndLocalErrors(list));
+            } catch { /* keep local errors intact */ }
+          }, []);
+
+          useEffect(() => {
+            errorLogListeners.add(setErrorLogs);
+            setErrorLogs(clientMetaCache.errors || []);
+            return () => errorLogListeners.delete(setErrorLogs);
           }, []);
 
           // Allow error toast's "查看报错日志" button to jump straight into Report -> Errors tab
@@ -1788,10 +1851,10 @@
               }
               const apiList = Array.isArray(sData?.sessions) ? sData.sessions : [];
               const merged = mergeSessionLists(apiList, getActiveSessionId());
-              const errs = Array.isArray(eData?.errors) ? eData.errors : [];
+              const errs = mergeServerAndLocalErrors(Array.isArray(eData?.errors) ? eData.errors : []);
               clientMetaCache = { health: hData, sessions: merged, errors: errs, fetchedAt: Date.now() };
               setSessions(merged);
-              setErrorLogs(errs);
+              setSharedErrors(errs);
               if (!viewSid && merged.length > 0) {
                 setViewSid(merged[0].sessionId);
               }
@@ -1888,10 +1951,22 @@
                       showToast("提炼与审计完成，可点右上角「📊 报告」查看汇总", "ok", { actionLabel: "打开报告", actionTab: "overview", durationMs: 5500 });
                     } else if (st.status.phase === "done-with-errors") {
                       refreshErrors();
-                      showToast(`已完成大部分分析，但有 ${st.status.errorCount || 1} 项报错（已存入报错日志）：${st.status.error || ""}`, "err");
+                      showToast(`已完成大部分分析，但有 ${st.status.errorCount || 1} 项报错（已存入报错日志）：${st.status.error || ""}`, "err", {
+                        phase: "分析部分失败",
+                        sessionTitle: tree?.title || viewSid,
+                        model: st.status.model || "",
+                        reasoningEffort: st.status.reasoningEffort || "",
+                        persistRemote: false,
+                      });
                     } else if (st.status.phase === "error") {
                       refreshErrors();
-                      showToast("分析报错（已存入报错日志）：" + (st.status.error || "未知错误"), "err");
+                      showToast("分析报错（已存入报错日志）：" + (st.status.error || "未知错误"), "err", {
+                        phase: "后台分析报错",
+                        sessionTitle: tree?.title || viewSid,
+                        model: st.status.model || "",
+                        reasoningEffort: st.status.reasoningEffort || "",
+                        persistRemote: false,
+                      });
                     }
                   }
                 }
@@ -2157,11 +2232,11 @@
           const clearAllErrors = async () => {
             try {
               await apiJson("/errors/clear", { method: "POST" });
-              clientMetaCache.errors = [];
-              setErrorLogs([]);
+              setSharedErrors([]);
               showToast("已清空报错日志", "ok");
             } catch (e) {
-              showToast("清空失败：" + String(e?.message || e), "err");
+              setSharedErrors([]);
+              showToast("清空失败：" + String(e?.message || e), "err", { skipLog: true });
             }
           };
 
