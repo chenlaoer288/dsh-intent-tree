@@ -373,10 +373,31 @@ test("client.js detects Web vs Windows Desktop vs macOS Desktop safely and lays 
   }));
 
   const layout = webBrowser.__test.computeWorkflowLayout(nodes, compactions, false);
+  assert.equal(layout.direction, "horizontal");
   assert.equal(layout.items.length, 105);
   for (let i = 0; i < layout.items.length; i += 1) {
     for (let j = i + 1; j < layout.items.length; j += 1) {
       const a = layout.items[i], b = layout.items[j];
+      const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlap, false);
+    }
+  }
+
+  // Vertical orientation layout (mobile / tablet / narrow pane) must also lay out 100 turns + 5 compactions with zero collisions
+  const vLayout = webBrowser.__test.computeWorkflowLayout(nodes, compactions, false, "vertical");
+  assert.equal(vLayout.direction, "vertical");
+  assert.equal(vLayout.items.length, 105);
+  assert.ok(vLayout.height > vLayout.width, "vertical layout should grow downward (height > width)");
+  assert.ok(vLayout.edges.every((e) => e.vertical === true));
+  const vMainItems = vLayout.items.filter((it) => it.lane === 0);
+  for (let i = 1; i < vMainItems.length; i += 1) {
+    assert.ok(vMainItems[i].y > vMainItems[i - 1].y, "vertical mainline items should flow strictly top-to-bottom");
+  }
+  const vSideItems = vLayout.items.filter((it) => it.lane >= 1);
+  assert.ok(vSideItems.length > 0 && vSideItems.every((it) => it.x > vMainItems[0].x), "vertical side branches should fan out to the right");
+  for (let i = 0; i < vLayout.items.length; i += 1) {
+    for (let j = i + 1; j < vLayout.items.length; j += 1) {
+      const a = vLayout.items[i], b = vLayout.items[j];
       const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
       assert.equal(overlap, false);
     }
@@ -580,12 +601,16 @@ test("standalone popout HTML, mini-react asset, popout token, and SSE quote-rele
     assert.equal(nestedStatus, 403);
     assert.ok(nestedBody.includes("nested popouts"));
 
-    // 5. client.js clears backdrop-filter/opacity in fullscreen and passes summaryLabel cleanly in standalone bridge
+    // 5. client.js clears backdrop-filter/opacity in fullscreen, supports hidePill + vertical layout + mobile touch
     const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
     assert.ok(clientSrc.includes(".dit-shell.dit-fullscreen-active"));
     assert.ok(clientSrc.includes("backdrop-filter: none !important"));
     assert.ok(clientSrc.includes("summary: String(summaryLabel || \"\")"));
     assert.ok(!clientSrc.includes("summary: String(summary || \"\")"));
+    assert.ok(clientSrc.includes("hidePill"));
+    assert.ok(clientSrc.includes(".dit-pill-hide"));
+    assert.ok(clientSrc.includes("onCanvasTouchStart"));
+    assert.ok(clientSrc.includes("@media (max-width: 768px)"));
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }

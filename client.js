@@ -12,7 +12,7 @@
         const { useState, useEffect, useCallback, useRef, useMemo } = react;
 
         const PLUGIN_ID = "dsh-intent-tree";
-        const CLIENT_VERSION = "0.2.1";
+        const CLIENT_VERSION = "0.3.0";
         const API_BASE = "/dsh-intent-tree";
         const STORAGE_KEY = "dsh-intent-tree:ui-v1";
 
@@ -42,6 +42,8 @@
               floatRect: next.floatRect,
               pillPos: next.pillPos,
               opacity: next.opacity,
+              hidePill: Boolean(next.hidePill),
+              direction: next.direction === "vertical" ? "vertical" : "horizontal",
             }));
           } catch { /* ignore */ }
         }
@@ -77,15 +79,19 @@
           return false;
         }
         const saved = loadUiPrefs();
+        const isNarrowViewport = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 768;
+        const defaultDirection = saved.direction === "vertical" || saved.direction === "horizontal"
+          ? saved.direction
+          : (isNarrowViewport ? "vertical" : "horizontal");
         let overlayState = {
           open: false,
-          mode: saved.mode || "float", // "quarter" | "half" | "float" | "wide"
+          mode: saved.mode || (isNarrowViewport ? "wide" : "float"), // "quarter" | "half" | "float" | "wide"
           dockHeightVh: typeof saved.dockHeightVh === "number" ? saved.dockHeightVh : 30,
           floatRect: saved.floatRect
             ? {
                 x: Math.max(8, Number(saved.floatRect.x || 64)),
                 y: Math.max(SAFE_TOP_PX, Number(saved.floatRect.y || 54)),
-                w: Math.max(520, Number(saved.floatRect.w || 900)),
+                w: Math.max(320, Number(saved.floatRect.w || 900)),
                 h: Math.max(240, Number(saved.floatRect.h || 340)),
               }
             : { x: 64, y: 54, w: 900, h: 340 },
@@ -96,6 +102,8 @@
               }
             : { right: 20, top: 52 },
           opacity: typeof saved.opacity === "number" ? Math.max(0.3, Math.min(1, saved.opacity)) : 0.94,
+          hidePill: Boolean(saved.hidePill),
+          direction: defaultDirection, // "horizontal" | "vertical"
           fullscreen: false,
           toast: null,
         };
@@ -729,19 +737,26 @@
           } catch { return ""; }
         }
 
-        /* ── Deterministic 2D Workflow Tree Layout (Main Spine + Compaction Gates + Side Lanes) ── */
+        /* ── Deterministic 2D Workflow Tree Layout (Horizontal & Vertical Modes) ── */
         const CARD_W = 236;
         const CARD_H = 122;
         const COMPACT_W = 166;
         const COMPACT_H = 92;
+        const COMPACT_V_W = 216;
+        const COMPACT_V_H = 82;
         const GAP_X = 48;
+        const GAP_Y = 36;
         const LANE_H = 158;
+        const COL_W = 276;
         const PAD_X = 36;
         const PAD_Y = 34;
+        const V_PAD_X = 20;
+        const V_PAD_Y = 42;
 
-        function computeWorkflowLayout(nodes, compactions, showPrunes) {
+        function computeWorkflowLayout(nodes, compactions, showPrunes, direction) {
+          const dir = direction === "vertical" ? "vertical" : "horizontal";
           const items = []; // { kind: 'node' | 'compaction', id, x, y, w, h, lane, data }
-          const edges = []; // { id, fromX, fromY, toX, toY, kind: 'main' | 'side' | 'compact' }
+          const edges = []; // { id, fromX, fromY, toX, toY, kind: 'main' | 'side' | 'compact', fromBottom?, fromRight?, vertical? }
 
           const visibleCompactions = (compactions || []).filter((c) => showPrunes || c.kind === "summary");
           const compactionsAfterTurn = new Map();
@@ -749,6 +764,129 @@
             const k = Number(c.afterTurn || 0);
             if (!compactionsAfterTurn.has(k)) compactionsAfterTurn.set(k, []);
             compactionsAfterTurn.get(k).push(c);
+          }
+
+          if (dir === "vertical") {
+            const nodePos = new Map(); // turn -> { x, y, w, h, lane }
+            const colBottomY = [V_PAD_Y]; // col 0 = main spine, col >= 1 = side columns
+            let prevMainItem = null;
+            let cursorY = V_PAD_Y;
+
+            const preComps = compactionsAfterTurn.get(0) || [];
+            for (const c of preComps) {
+              const cx = V_PAD_X + Math.round((CARD_W - COMPACT_V_W) / 2);
+              const cy = cursorY;
+              const item = { kind: "compaction", id: "c:" + c.compactionId, x: cx, y: cy, w: COMPACT_V_W, h: COMPACT_V_H, lane: 0, data: c };
+              items.push(item);
+              cursorY = cy + COMPACT_V_H + GAP_Y;
+              colBottomY[0] = cursorY;
+              prevMainItem = item;
+            }
+
+            for (const n of (nodes || [])) {
+              const isMain = n.branch === "main";
+              if (isMain) {
+                const x = V_PAD_X;
+                const y = Math.max(cursorY, colBottomY[0]);
+                const item = { kind: "node", id: "t:" + n.turn, x, y, w: CARD_W, h: CARD_H, lane: 0, data: n };
+                items.push(item);
+                nodePos.set(n.turn, item);
+
+                if (prevMainItem) {
+                  edges.push({
+                    id: `e:${prevMainItem.id}->${item.id}`,
+                    fromX: prevMainItem.x + prevMainItem.w / 2,
+                    fromY: prevMainItem.y + prevMainItem.h,
+                    toX: item.x + item.w / 2,
+                    toY: item.y,
+                    kind: prevMainItem.kind === "compaction" ? "compact" : "main",
+                    vertical: true,
+                  });
+                }
+
+                cursorY = y + CARD_H + GAP_Y;
+                colBottomY[0] = cursorY;
+                prevMainItem = item;
+              } else {
+                const parentItem = (n.parentTurn !== null && nodePos.get(n.parentTurn)) || prevMainItem;
+                const idealY = parentItem
+                  ? (parentItem.lane === 0 ? parentItem.y + 18 : parentItem.y + parentItem.h + GAP_Y)
+                  : cursorY;
+
+                let chosenCol = 1;
+                if (parentItem && parentItem.lane >= 1) {
+                  const pCol = parentItem.lane;
+                  if ((colBottomY[pCol] || V_PAD_Y) <= idealY + 4) {
+                    chosenCol = pCol;
+                  } else {
+                    chosenCol = pCol + 1;
+                  }
+                } else {
+                  while (chosenCol < colBottomY.length && (colBottomY[chosenCol] || V_PAD_Y) > idealY - 8) {
+                    chosenCol += 1;
+                  }
+                }
+
+                const x = V_PAD_X + chosenCol * COL_W;
+                const y = Math.max(idealY, colBottomY[chosenCol] || V_PAD_Y);
+                const item = { kind: "node", id: "t:" + n.turn, x, y, w: CARD_W, h: CARD_H, lane: chosenCol, data: n };
+                items.push(item);
+                nodePos.set(n.turn, item);
+                colBottomY[chosenCol] = y + CARD_H + GAP_Y;
+
+                if (parentItem) {
+                  const fromRight = parentItem.lane < chosenCol;
+                  edges.push({
+                    id: `e:${parentItem.id}->${item.id}`,
+                    fromX: fromRight ? parentItem.x + parentItem.w : parentItem.x + parentItem.w / 2,
+                    fromY: fromRight ? parentItem.y + Math.round(parentItem.h * 0.44) : parentItem.y + parentItem.h,
+                    toX: fromRight ? item.x : item.x + item.w / 2,
+                    toY: fromRight ? item.y + Math.round(item.h * 0.44) : item.y,
+                    kind: "side",
+                    vertical: true,
+                    fromRight,
+                  });
+                }
+              }
+
+              const comps = compactionsAfterTurn.get(n.turn) || [];
+              for (const c of comps) {
+                const cx = V_PAD_X + Math.round((CARD_W - COMPACT_V_W) / 2);
+                const cy = Math.max(cursorY, colBottomY[0]);
+                const cItem = { kind: "compaction", id: "c:" + c.compactionId, x: cx, y: cy, w: COMPACT_V_W, h: COMPACT_V_H, lane: 0, data: c };
+                items.push(cItem);
+                if (prevMainItem) {
+                  edges.push({
+                    id: `e:${prevMainItem.id}->${cItem.id}`,
+                    fromX: prevMainItem.x + prevMainItem.w / 2,
+                    fromY: prevMainItem.y + prevMainItem.h,
+                    toX: cItem.x + cItem.w / 2,
+                    toY: cItem.y,
+                    kind: "compact",
+                    vertical: true,
+                  });
+                }
+                cursorY = cy + COMPACT_V_H + GAP_Y;
+                colBottomY[0] = cursorY;
+                prevMainItem = cItem;
+              }
+            }
+
+            let maxX = 360;
+            let maxY = 480;
+            for (const it of items) {
+              if (it.x + it.w + V_PAD_X + 16 > maxX) maxX = it.x + it.w + V_PAD_X + 16;
+              if (it.y + it.h + V_PAD_Y + 24 > maxY) maxY = it.y + it.h + V_PAD_Y + 24;
+            }
+
+            return {
+              items,
+              edges,
+              width: maxX,
+              height: maxY,
+              laneCount: Math.max(1, colBottomY.length),
+              direction: "vertical",
+            };
           }
 
           const nodePos = new Map(); // turn -> { x, y, w, h, lane }
@@ -822,7 +960,6 @@
               items.push(item);
               nodePos.set(n.turn, item);
               laneRightX[chosenLane] = x + CARD_W + GAP_X;
-              // Gently advance cursorX if side chains stretch far past main spine? Keep main spine compact!
 
               if (parentItem) {
                 const fromBottom = parentItem.lane < chosenLane;
@@ -874,10 +1011,19 @@
             width: maxX,
             height: maxY,
             laneCount: Math.max(1, laneRightX.length),
+            direction: "horizontal",
           };
         }
 
         function bezierPath(e) {
+          if (e.fromRight) {
+            const dx = Math.max(24, (e.toX - e.fromX) * 0.52);
+            return `M ${e.fromX} ${e.fromY} C ${e.fromX + dx} ${e.fromY}, ${e.toX - dx} ${e.toY}, ${e.toX} ${e.toY}`;
+          }
+          if (e.vertical) {
+            const dy = Math.max(20, (e.toY - e.fromY) * 0.5);
+            return `M ${e.fromX} ${e.fromY} C ${e.fromX} ${e.fromY + dy}, ${e.toX} ${e.toY - dy}, ${e.toX} ${e.toY}`;
+          }
           if (e.fromBottom) {
             const dy = Math.max(24, (e.toY - e.fromY) * 0.55);
             return `M ${e.fromX} ${e.fromY} C ${e.fromX} ${e.fromY + dy}, ${e.toX - 36} ${e.toY}, ${e.toX} ${e.toY}`;
@@ -1075,6 +1221,29 @@
 .dit-pill:hover {
   border-color: #4d7cff;
   box-shadow: 0 6px 20px rgba(77,107,254,0.28);
+}
+.dit-pill-hide {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+.dit-pill-hide:hover {
+  background: rgba(148,163,184,0.24);
+  color: var(--dsw-alias-label-primary, #f8fafc);
+  opacity: 1;
 }
 .dit-pill-dot {
   width: 7px;
@@ -1403,6 +1572,7 @@
   background-size: 18px 18px;
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 .dit-canvas-wrap.panning { cursor: grabbing; }
 
@@ -1419,6 +1589,14 @@
   right: 0;
   pointer-events: none;
   border-bottom: 1px dashed var(--dsw-alias-border-l1, rgba(148,163,184,0.12));
+}
+.dit-lane-band.vertical {
+  left: auto;
+  right: auto;
+  top: 0;
+  bottom: 0;
+  border-bottom: none;
+  border-right: 1px dashed var(--dsw-alias-border-l1, rgba(148,163,184,0.12));
 }
 .dit-lane-tag {
   position: sticky;
@@ -1880,6 +2058,75 @@
 .dit-input-trigger.on {
   color: #8bb0ff;
   background: rgba(59,108,255,0.18);
+}
+
+@media (max-width: 768px) {
+  .dit-shell.mode-dock,
+  .dit-shell.mode-wide,
+  .dit-shell.mode-float {
+    left: 4px !important;
+    right: 4px !important;
+    width: calc(100vw - 8px) !important;
+  }
+  .dit-shell.mode-wide {
+    top: calc(var(--dit-safe-top, 10px) + 2px) !important;
+    height: calc(100vh - var(--dit-safe-top, 10px) - 74px) !important;
+  }
+  .dit-topbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 5px 7px;
+    gap: 5px;
+  }
+  .dit-topbar::-webkit-scrollbar,
+  .dit-subbar::-webkit-scrollbar {
+    display: none;
+  }
+  .dit-topbar > * {
+    flex-shrink: 0;
+  }
+  .dit-subbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 4px 7px;
+    gap: 5px;
+  }
+  .dit-subbar > * {
+    flex-shrink: 0;
+  }
+  .dit-goal-chip {
+    max-width: 210px;
+  }
+  .dit-drawer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    height: min(64%, 460px);
+    border-left: none;
+    border-top: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.28));
+    box-shadow: 0 -10px 30px rgba(0,0,0,0.45);
+    z-index: 25;
+  }
+  .dit-canvas-controls {
+    right: 8px;
+    bottom: 8px;
+    max-width: calc(100% - 16px);
+    padding: 3px;
+    gap: 3px;
+  }
+  .dit-canvas-controls .dit-btn {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
 }
 `;
 
@@ -2358,11 +2605,18 @@
             return () => clearInterval(iv);
           }, [viewSid, analysisStatus.running, loadTree]);
 
+          // Graph orientation: "horizontal" (left -> right) or "vertical" (top -> bottom for phone/tablet/narrow pane)
+          const treeDirection = ov.direction === "vertical" ? "vertical" : "horizontal";
+          const toggleTreeDirection = useCallback(() => {
+            const nextDir = treeDirection === "vertical" ? "horizontal" : "vertical";
+            setOverlay({ direction: nextDir });
+          }, [treeDirection]);
+
           // Compute graph layout
           const layout = useMemo(() => {
-            if (!tree) return { items: [], edges: [], width: 640, height: 260, laneCount: 1 };
-            return computeWorkflowLayout(tree.nodes || [], tree.compactions || [], showPrunes);
-          }, [tree, showPrunes]);
+            if (!tree) return { items: [], edges: [], width: 640, height: 260, laneCount: 1, direction: treeDirection };
+            return computeWorkflowLayout(tree.nodes || [], tree.compactions || [], showPrunes, treeDirection);
+          }, [tree, showPrunes, treeDirection]);
 
           // Match predicate for search & filter
           const queryLower = search.trim().toLowerCase();
@@ -2390,12 +2644,12 @@
             const box = canvasRef.current;
             const vw = (box && box.clientWidth) || 760;
             const vh = (box && box.clientHeight) || 280;
-            const contentW = Math.max(layout.width, 320) * z;
+            const contentW = Math.max(layout.width, 280) * z;
             const contentH = Math.max(layout.height, 180) * z;
             // Ensure content can never fly completely outside viewport on zoom/pan; integer px prevents subpixel text blur
-            const minX = Math.min(24, vw - contentW - 48);
-            const maxX = Math.max(24, vw - 140);
-            const minY = Math.min(14, vh - contentH - 36);
+            const minX = Math.min(20, vw - contentW - 48);
+            const maxX = Math.max(24, vw - 120);
+            const minY = Math.min(14, vh - contentH - 56);
             const maxY = Math.max(24, vh - 100);
             return {
               x: Math.round(Math.max(minX, Math.min(maxX, x))),
@@ -2436,22 +2690,49 @@
             setPan(nextPan);
           }, [clampPan]);
 
-          // Center view on rightmost/latest item
+          // Center view on latest item (rightmost in horizontal mode, bottommost in vertical mode)
           const focusLatest = useCallback(() => {
             const box = canvasRef.current;
             if (!box || layout.items.length === 0) return;
             const z = viewStateRef.current.zoom;
-            let rightmost = layout.items[0];
-            for (const it of layout.items) {
-              if (it.x + it.w > rightmost.x + rightmost.w) rightmost = it;
-            }
             const vw = box.clientWidth || 720;
-            const targetX = Math.round(Math.min(24, vw - (rightmost.x + rightmost.w + 48) * z));
-            const nextPan = { x: targetX, y: 14 };
+            const vh = box.clientHeight || 420;
+            let nextPan;
+            if (treeDirection === "vertical") {
+              let bottommost = layout.items[0];
+              for (const it of layout.items) {
+                if (it.y + it.h > bottommost.y + bottommost.h) bottommost = it;
+              }
+              const targetY = Math.round(Math.min(14, vh - (bottommost.y + bottommost.h + 60) * z));
+              const targetX = Math.round(vw < 520 ? Math.max(8, Math.min(20, (vw - CARD_W * z) * 0.2)) : 16);
+              nextPan = { x: targetX, y: targetY };
+            } else {
+              let rightmost = layout.items[0];
+              for (const it of layout.items) {
+                if (it.x + it.w > rightmost.x + rightmost.w) rightmost = it;
+              }
+              const targetX = Math.round(Math.min(24, vw - (rightmost.x + rightmost.w + 48) * z));
+              nextPan = { x: targetX, y: 14 };
+            }
             positionedRef.current = true;
             viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: z };
             setPan(nextPan);
-          }, [layout.items]);
+          }, [layout.items, treeDirection]);
+
+          // Automatically re-frame the latest turns whenever user toggles horizontal <-> vertical orientation
+          const prevDirectionRef = useRef(treeDirection);
+          useEffect(() => {
+            if (prevDirectionRef.current !== treeDirection) {
+              prevDirectionRef.current = treeDirection;
+              if (layout.items.length > 0) {
+                if (typeof requestAnimationFrame === "function") {
+                  requestAnimationFrame(() => focusLatest());
+                } else {
+                  focusLatest();
+                }
+              }
+            }
+          }, [treeDirection, layout.items.length, focusLatest]);
 
           // Auto-jump to latest turn ONLY on the very first open of a session (preserve user pan/zoom on reopen!)
           const lastAutoFocusedSidRef = useRef(initialView?.positioned ? initialSid : "");
@@ -2605,6 +2886,68 @@
             };
           }, [panning]);
 
+          // Touch pan (1-finger) & pinch-zoom (2-finger) for mobile / tablet screens
+          const touchStateRef = useRef(null);
+          const onCanvasTouchStart = (e) => {
+            if (!e.touches || e.touches.length === 0) return;
+            if (e.touches.length === 1) {
+              if (e.target && e.target.closest && e.target.closest("button, input, select, a, label")) return;
+              const t = e.touches[0];
+              touchStateRef.current = {
+                mode: "pan",
+                sx: t.clientX,
+                sy: t.clientY,
+                px: viewStateRef.current.x,
+                py: viewStateRef.current.y,
+                moved: false,
+              };
+            } else if (e.touches.length === 2) {
+              const t0 = e.touches[0];
+              const t1 = e.touches[1];
+              const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+              const box = canvasRef.current;
+              const rect = box ? box.getBoundingClientRect() : { left: 0, top: 0 };
+              touchStateRef.current = {
+                mode: "pinch",
+                dist,
+                startZoom: viewStateRef.current.zoom,
+                cx: (t0.clientX + t1.clientX) / 2 - rect.left,
+                cy: (t0.clientY + t1.clientY) / 2 - rect.top,
+              };
+            }
+          };
+          const onCanvasTouchMove = (e) => {
+            const st = touchStateRef.current;
+            if (!st || !e.touches) return;
+            if (st.mode === "pan" && e.touches.length === 1) {
+              const t = e.touches[0];
+              const dx = t.clientX - st.sx;
+              const dy = t.clientY - st.sy;
+              if (!st.moved && Math.hypot(dx, dy) < 7) return;
+              st.moved = true;
+              if (e.cancelable) e.preventDefault();
+              positionedRef.current = true;
+              const nextPan = clampPan(st.px + dx, st.py + dy, viewStateRef.current.zoom);
+              viewStateRef.current = { x: nextPan.x, y: nextPan.y, zoom: viewStateRef.current.zoom };
+              setPan(nextPan);
+            } else if (st.mode === "pinch" && e.touches.length === 2) {
+              if (e.cancelable) e.preventDefault();
+              const t0 = e.touches[0];
+              const t1 = e.touches[1];
+              const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || st.dist;
+              const box = canvasRef.current;
+              const rect = box ? box.getBoundingClientRect() : { left: 0, top: 0 };
+              const cx = (t0.clientX + t1.clientX) / 2 - rect.left;
+              const cy = (t0.clientY + t1.clientY) / 2 - rect.top;
+              zoomAt(st.startZoom * (dist / st.dist), cx, cy);
+            }
+          };
+          const onCanvasTouchEnd = (e) => {
+            if (!e.touches || e.touches.length === 0) {
+              touchStateRef.current = null;
+            }
+          };
+
           const onCanvasWheel = (e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
@@ -2614,6 +2957,11 @@
               const ay = rect ? e.clientY - rect.top : undefined;
               const factor = e.deltaY > 0 ? 0.9 : 1.11;
               zoomAt(viewStateRef.current.zoom * factor, ax, ay);
+            } else if (treeDirection === "vertical") {
+              positionedRef.current = true;
+              const deltaX = e.shiftKey ? e.deltaY * 0.85 : e.deltaX;
+              const deltaY = e.shiftKey ? 0 : e.deltaY * 0.85;
+              setPan((p) => clampPan(p.x - deltaX, p.y - deltaY, viewStateRef.current.zoom));
             } else {
               positionedRef.current = true;
               const deltaX = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? 0 : e.deltaY * 0.8);
@@ -2790,13 +3138,21 @@
               onClick: () => { loadTree(viewSid, Boolean(tree), true); refreshMeta(); },
             }, loading ? "刷新中…" : "刷新"),
 
-            // Right side: view switch + fullscreen + screen-wide popout + overlay sizing
-            h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 } },
+            // Right side: view switch + direction + fullscreen + screen-wide popout + overlay sizing
+            h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "nowrap" } },
               h("button", {
                 type: "button",
                 className: "dit-btn" + (viewMode === "graph" ? " active" : ""),
                 onClick: () => setViewMode("graph"),
               }, "树状图"),
+              viewMode === "graph"
+                ? h("button", {
+                    type: "button",
+                    className: "dit-btn" + (treeDirection === "vertical" ? " active" : ""),
+                    title: "切换进程树方向：横向（桌面宽屏推荐） / 竖向（手机、平板与窄屏推荐）",
+                    onClick: toggleTreeDirection,
+                  }, treeDirection === "vertical" ? "⇅ 竖向" : "⇄ 横向")
+                : null,
               h("button", {
                 type: "button",
                 className: "dit-btn" + (viewMode === "list" ? " active" : ""),
@@ -2865,12 +3221,32 @@
                     type: "button",
                     className: "dit-btn" + (ov.mode === "wide" ? " active" : ""),
                     onClick: () => setOverlay({ mode: "wide" }),
-                  }, "大画布")
+                  }, "大画布"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (ov.hidePill ? " active" : ""),
+                    title: ov.hidePill
+                      ? "已隐藏收起后的屏幕悬浮胶囊（点击恢复显示；隐藏时随时可点输入框「🌳 树」唤出）"
+                      : "隐藏收起后的屏幕悬浮胶囊（输入框已有「🌳 树」入口，关闭浮标界面更清爽）",
+                    onClick: () => {
+                      const nextHide = !ov.hidePill;
+                      setOverlay({ hidePill: nextHide });
+                      showToast(
+                        nextHide
+                          ? "已隐藏屏幕悬浮胶囊：收起后不再占用画面，随时点输入框「🌳 树」唤出"
+                          : "已恢复显示屏幕悬浮胶囊",
+                        "info",
+                        { durationMs: 4200 }
+                      );
+                    },
+                  }, ov.hidePill ? "浮标: 隐" : "浮标: 显")
                 ) : null,
                 h("button", {
                   type: "button",
                   className: "dit-btn",
-                  title: `收起为胶囊（${SURFACE.shortcutLabel}）`,
+                  title: ov.hidePill
+                    ? `收起悬浮窗（已隐藏浮标，点输入框「🌳 树」或 ${SURFACE.shortcutLabel} 随时唤出）`
+                    : `收起为胶囊（${SURFACE.shortcutLabel}）`,
                   onClick: async () => {
                     if (activeFullscreen) await exitAllFullscreen();
                     setOverlay({ open: false, fullscreen: false });
@@ -2962,6 +3338,10 @@
             ref: canvasRef,
             className: "dit-canvas-wrap" + (panning ? " panning" : ""),
             onMouseDown: onCanvasMouseDown,
+            onTouchStart: onCanvasTouchStart,
+            onTouchMove: onCanvasTouchMove,
+            onTouchEnd: onCanvasTouchEnd,
+            onTouchCancel: onCanvasTouchEnd,
             onWheel: onCanvasWheel,
           },
             error
@@ -2980,19 +3360,31 @@
                         : `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px) scale(${zoom})`,
                     },
                   },
-                    // Swimlane backgrounds (Lane 0 = Mainline, Lane 1+ = Side Branches)
+                    // Swimlane backgrounds (Horizontal rows OR Vertical columns)
                     Array.from({ length: layout.laneCount }).map((_, laneIdx) =>
-                      h("div", {
-                        key: "lane-" + laneIdx,
-                        className: "dit-lane-band",
-                        style: {
-                          top: laneIdx === 0 ? 0 : PAD_Y + laneIdx * LANE_H - 18,
-                          height: laneIdx === 0 ? PAD_Y + CARD_H + 18 : LANE_H,
-                          background: laneIdx === 0 ? "rgba(77,107,254,0.035)" : "transparent",
-                        },
-                      },
-                        h("span", { className: "dit-lane-tag" }, laneIdx === 0 ? "MAINLINE · 项目主线 & 压缩关卡" : `SIDE BRANCH · 支线泳道 #${laneIdx}`)
-                      )
+                      treeDirection === "vertical"
+                        ? h("div", {
+                            key: "lane-v-" + laneIdx,
+                            className: "dit-lane-band vertical",
+                            style: {
+                              left: laneIdx === 0 ? 0 : V_PAD_X + laneIdx * COL_W - 18,
+                              width: laneIdx === 0 ? V_PAD_X + CARD_W + 22 : COL_W,
+                              background: laneIdx === 0 ? "rgba(77,107,254,0.035)" : "transparent",
+                            },
+                          },
+                            h("span", { className: "dit-lane-tag" }, laneIdx === 0 ? "MAINLINE · 项目主线" : `SIDE #${laneIdx} · 支线列`)
+                          )
+                        : h("div", {
+                            key: "lane-h-" + laneIdx,
+                            className: "dit-lane-band",
+                            style: {
+                              top: laneIdx === 0 ? 0 : PAD_Y + laneIdx * LANE_H - 18,
+                              height: laneIdx === 0 ? PAD_Y + CARD_H + 18 : LANE_H,
+                              background: laneIdx === 0 ? "rgba(77,107,254,0.035)" : "transparent",
+                            },
+                          },
+                            h("span", { className: "dit-lane-tag" }, laneIdx === 0 ? "MAINLINE · 项目主线 & 压缩关卡" : `SIDE BRANCH · 支线泳道 #${laneIdx}`)
+                          )
                     ),
 
                     // SVG Bezier Edges
@@ -3114,8 +3506,14 @@
                     })
                   ),
 
-            // Canvas zoom/locate controls
+            // Canvas zoom/locate/direction controls
             h("div", { className: "dit-canvas-controls" },
+              h("button", {
+                type: "button",
+                className: "dit-btn" + (treeDirection === "vertical" ? " active" : ""),
+                title: treeDirection === "vertical" ? "当前：竖向进程树（点击切换横向）" : "当前：横向进程树（点击切换竖向，适合手机/平板）",
+                onClick: toggleTreeDirection,
+              }, treeDirection === "vertical" ? "⇅" : "⇄"),
               h("button", { type: "button", className: "dit-btn", title: "缩小（锚定当前视口中心）", onClick: () => zoomAt(viewStateRef.current.zoom - 0.1) }, "-"),
               h("button", {
                 type: "button",
@@ -3125,7 +3523,16 @@
                 onClick: () => zoomAt(1),
               }, Math.round(zoom * 100) + "%"),
               h("button", { type: "button", className: "dit-btn", title: "放大（锚定当前视口中心）", onClick: () => zoomAt(viewStateRef.current.zoom + 0.1) }, "+"),
-              h("button", { type: "button", className: "dit-btn", onClick: () => { setPan({ x: 20, y: 14 }); } }, "起点"),
+              h("button", {
+                type: "button",
+                className: "dit-btn",
+                onClick: () => {
+                  const startPan = treeDirection === "vertical" ? { x: 14, y: 12 } : { x: 20, y: 14 };
+                  positionedRef.current = true;
+                  viewStateRef.current = { x: startPan.x, y: startPan.y, zoom: viewStateRef.current.zoom };
+                  setPan(startPan);
+                },
+              }, "起点"),
               h("button", { type: "button", className: "dit-btn", onClick: focusLatest }, "最新轮")
             )
           );
@@ -4026,9 +4433,10 @@
             window.addEventListener("mouseup", onUp);
           };
 
-          // Draggable collapsed pill (click opens, drag moves anywhere below titlebar)
+          // Draggable collapsed pill (mouse & touch: click opens, drag moves anywhere below titlebar)
           const onPillMouseDown = (e) => {
             if (e.button !== 0) return;
+            if (e.target && e.target.closest && e.target.closest(".dit-pill-hide")) return;
             e.preventDefault();
             const startX = e.clientX;
             const startY = e.clientY;
@@ -4053,14 +4461,47 @@
             window.addEventListener("mouseup", onUp);
           };
 
+          const onPillTouchStart = (e) => {
+            if (!e.touches || e.touches.length !== 1) return;
+            if (e.target && e.target.closest && e.target.closest(".dit-pill-hide")) return;
+            const t0 = e.touches[0];
+            const startX = t0.clientX;
+            const startY = t0.clientY;
+            const startRight = ov.pillPos?.right ?? 20;
+            const startTop = Math.max(SAFE_TOP_PX + 4, ov.pillPos?.top ?? 52);
+            let moved = false;
+            const onMove = (ev) => {
+              if (!ev.touches || ev.touches.length !== 1) return;
+              const t = ev.touches[0];
+              const dx = t.clientX - startX;
+              const dy = t.clientY - startY;
+              if (!moved && Math.hypot(dx, dy) < 6) return;
+              moved = true;
+              if (ev.cancelable) ev.preventDefault();
+              const nextRight = Math.max(8, Math.min(window.innerWidth - 120, startRight - dx));
+              const nextTop = Math.max(SAFE_TOP_PX + 2, Math.min(window.innerHeight - 44, startTop + dy));
+              setOverlay({ pillPos: { right: Math.round(nextRight), top: Math.round(nextTop) } });
+            };
+            const onEnd = () => {
+              window.removeEventListener("touchmove", onMove);
+              window.removeEventListener("touchend", onEnd);
+              window.removeEventListener("touchcancel", onEnd);
+              if (!moved) setOverlay({ open: true });
+            };
+            window.addEventListener("touchmove", onMove, { passive: false });
+            window.addEventListener("touchend", onEnd);
+            window.addEventListener("touchcancel", onEnd);
+          };
+
           const startFloatResize = (e) => {
             e.preventDefault();
             e.stopPropagation();
             const startX = e.clientX;
             const startY = e.clientY;
             const rect = Object.assign({}, ov.floatRect);
+            const minW = Math.min(480, Math.max(280, window.innerWidth - 24));
             const onMove = (ev) => {
-              const nw = Math.max(480, Math.min(window.innerWidth - rect.x - 8, rect.w + (ev.clientX - startX)));
+              const nw = Math.max(minW, Math.min(window.innerWidth - rect.x - 8, rect.w + (ev.clientX - startX)));
               const nh = Math.max(220, Math.min(window.innerHeight - rect.y - 8, rect.h + (ev.clientY - startY)));
               setOverlay({ floatRect: Object.assign({}, rect, { w: Math.round(nw), h: Math.round(nh) }) });
             };
@@ -4080,21 +4521,46 @@
           }
 
           if (!ov.open) {
+            // When user hides the floating pill, render only toastEl — composer's `🌳 树` button & shortcut still open the panel anytime!
+            if (ov.hidePill) {
+              return toastEl;
+            }
             const pillTop = Math.max(SAFE_TOP_PX + 2, ov.pillPos?.top ?? 52);
             const pillRight = Math.max(8, ov.pillPos?.right ?? 20);
             return h(react.Fragment, null,
-              h("button", {
-                type: "button",
+              h("div", {
+                role: "button",
+                tabIndex: 0,
                 className: "dit-pill",
                 style: { top: pillTop + "px", right: pillRight + "px", opacity: Math.max(0.55, ov.opacity ?? 0.94) },
-                title: `点击打开原意进程树（按住可拖动位置，快捷键 ${SURFACE.shortcutLabel}）`,
+                title: `点击打开原意进程树（按住可拖动位置，快捷键 ${SURFACE.shortcutLabel}；点右侧 × 可隐藏浮标）`,
                 onMouseDown: onPillMouseDown,
+                onTouchStart: onPillTouchStart,
+                onKeyDown: (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setOverlay({ open: true });
+                  }
+                },
               },
                 h("span", { className: "dit-pill-dot" + (miniStat.running ? " busy" : "") }),
                 h("span", null, "🌳 原意树"),
                 miniStat.turns > 0
                   ? h("span", { style: { opacity: 0.78 } }, `${miniStat.turns}轮` + (miniStat.compactions > 0 ? ` · ${miniStat.compactions}压缩` : ""))
-                  : null
+                  : null,
+                h("button", {
+                  type: "button",
+                  className: "dit-pill-hide",
+                  title: "隐藏悬浮胶囊（可随时点输入框「🌳 树」打开，右键「🌳 树」或在顶部栏可重新显示）",
+                  "aria-label": "隐藏悬浮胶囊",
+                  onMouseDown: (e) => e.stopPropagation(),
+                  onTouchStart: (e) => e.stopPropagation(),
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    setOverlay({ hidePill: true });
+                    showToast("已隐藏屏幕悬浮胶囊，随时可点输入框「🌳 树」打开（右键「🌳 树」或在顶部栏可恢复）", "info", { durationMs: 4500 });
+                  },
+                }, "×")
               ),
               toastEl
             );
@@ -4116,13 +4582,21 @@
                   opacity: panelOpacity,
                 }, noBlurStyle)
               : isFloat
-                ? Object.assign({
-                    left: Math.max(6, Math.min(ov.floatRect.x, Math.max(12, window.innerWidth - 480))) + "px",
-                    top: Math.max(SAFE_TOP_PX, Math.min(ov.floatRect.y, Math.max(SAFE_TOP_PX, window.innerHeight - 220))) + "px",
-                    width: Math.min(ov.floatRect.w, window.innerWidth - 16) + "px",
-                    height: Math.min(ov.floatRect.h, window.innerHeight - SAFE_TOP_PX - 12) + "px",
-                    opacity: panelOpacity,
-                  }, noBlurStyle)
+                ? (() => {
+                    const fw = Math.min(ov.floatRect.w, Math.max(280, window.innerWidth - 12));
+                    const maxLeft = Math.max(4, window.innerWidth - fw - 4);
+                    const fx = Math.max(4, Math.min(ov.floatRect.x, maxLeft));
+                    const fh = Math.min(ov.floatRect.h, Math.max(220, window.innerHeight - SAFE_TOP_PX - 12));
+                    const maxTop = Math.max(SAFE_TOP_PX, window.innerHeight - fh - 6);
+                    const fy = Math.max(SAFE_TOP_PX, Math.min(ov.floatRect.y, maxTop));
+                    return Object.assign({
+                      left: fx + "px",
+                      top: fy + "px",
+                      width: fw + "px",
+                      height: fh + "px",
+                      opacity: panelOpacity,
+                    }, noBlurStyle);
+                  })()
                 : Object.assign({ opacity: panelOpacity }, noBlurStyle);
 
           return h(react.Fragment, null,
@@ -4145,7 +4619,7 @@
             className: "dit-input-trigger" + (ov.open || embeddedActive ? " on" : ""),
             title: embeddedActive
               ? "当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）"
-              : `打开/收起原意进程树悬浮窗 (${SURFACE.shortcutLabel})`,
+              : `左键：打开/收起原意进程树 (${SURFACE.shortcutLabel}) · 右键：${ov.hidePill ? "显示" : "隐藏"}屏幕悬浮胶囊`,
             onClick: () => {
               if (embeddedActive) {
                 showToast("当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）", "info");
@@ -4161,6 +4635,18 @@
                 }
                 return { open: nextOpen, fullscreen: nextOpen ? s.fullscreen : false };
               });
+            },
+            onContextMenu: (e) => {
+              e.preventDefault();
+              const nextHide = !ov.hidePill;
+              setOverlay({ hidePill: nextHide });
+              showToast(
+                nextHide
+                  ? "已隐藏屏幕悬浮胶囊，随时可点输入框「🌳 树」打开"
+                  : "已恢复显示屏幕悬浮胶囊",
+                "info",
+                { durationMs: 3600 }
+              );
             },
           }, "🌳 树");
         }

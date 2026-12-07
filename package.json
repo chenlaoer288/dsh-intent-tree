@@ -1,6 +1,6 @@
 {
   "name": "dsh-intent-tree",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "DeepSeek Harness 会话原意进程树与压缩点审计插件：自动将百轮长会话提炼为主/支线结构化概括树，透视压缩摘要与遗漏原意，支持独立推理强度调节、审查汇总报告、跨屏独立浮窗、一键全屏与一键引用释放。Intent & Compaction Tree plugin for DeepSeek Harness.",
   "type": "module",
   "main": "./lib/index.js",
