@@ -12,7 +12,7 @@
         const { useState, useEffect, useCallback, useRef, useMemo } = react;
 
         const PLUGIN_ID = "dsh-intent-tree";
-        const CLIENT_VERSION = "0.3.0";
+        const CLIENT_VERSION = "0.3.1";
         const API_BASE = "/dsh-intent-tree";
         const STORAGE_KEY = "dsh-intent-tree:ui-v1";
 
@@ -428,7 +428,21 @@
           }
         }
 
-        /* ── Active Session & Composer Bridge (verified on DSH 0.2.2-rc.5) ── */
+        /* ── Active Session & Composer Bridge (verified on DSH 0.2.x & 0.3.0-rc.2) ── */
+        let latestSlotSessionId = "";
+        const latestSessionInputActions = new Map(); // sessionId -> DSH 0.3.0+ slot inputActions
+
+        function useResolvedTheme(useThemeProp) {
+          let scheme = "";
+          if (typeof useThemeProp === "function") {
+            try {
+              scheme = String(useThemeProp((snap) => snap && snap.active && snap.active.colorScheme) || "").toLowerCase();
+            } catch { /* fallback to DOM detection */ }
+          }
+          if (scheme === "light" || scheme === "dark") return scheme;
+          return detectLightTheme() ? "light" : "dark";
+        }
+
         function getActiveSessionId() {
           if (standaloneBridgeActiveSid) return standaloneBridgeActiveSid;
           try {
@@ -443,6 +457,7 @@
               : null;
             if (snap && typeof snap.current === "string" && snap.current) return snap.current;
           } catch { /* ignore */ }
+          if (latestSlotSessionId) return latestSlotSessionId;
           try {
             const sp = typeof window !== "undefined" && window.location && window.location.search
               ? new URLSearchParams(window.location.search).get("sessionId")
@@ -562,20 +577,30 @@
 
         function getConversationInput(sessionId) {
           if (!sessionId) return null;
+          // 1. DSH 0.3.0+ standard slot prop `inputActions` captured from active session slots
+          const slotActions = latestSessionInputActions.get(sessionId);
+          if (slotActions && (typeof slotActions.insertQuote === "function" || typeof slotActions.setDraft === "function")) {
+            return slotActions;
+          }
           try {
             const conv = hostConversation || (hostCtx && typeof hostCtx.get === "function" ? hostCtx.get("conversation") : null);
             const input = conv && conv.input;
             if (!input) return null;
+            // 2. DSH 0.3.0+ canonical scoped resolver `conversation.input.for(actx)`
+            const sess = hostSessions || (hostCtx && typeof hostCtx.get === "function" ? hostCtx.get("sessions") : null);
+            const actx = sess && typeof sess.scope === "function" ? sess.scope(sessionId) : null;
+            if (actx && typeof input.for === "function") {
+              try {
+                const scoped = input.for(actx);
+                if (scoped) return scoped;
+              } catch { /* fallback below */ }
+            }
+            // 3. DSH 0.2.x direct shell lookup `conversation.input.shell(sessionId)`
             if (typeof input.shell === "function") {
               try {
                 const sh = input.shell(sessionId);
                 if (sh) return sh;
               } catch { /* not retained yet */ }
-            }
-            const sess = hostSessions || (hostCtx && typeof hostCtx.get === "function" ? hostCtx.get("sessions") : null);
-            const actx = sess && typeof sess.scope === "function" ? sess.scope(sessionId) : null;
-            if (actx && typeof input.for === "function") {
-              return input.for(actx);
             }
           } catch { /* ignore */ }
           return null;
@@ -2204,9 +2229,14 @@
         }
 
         /* ── Main Interactive Workspace (used in Overlay, Native Conversation Tab & Standalone Popout Window) ── */
-        function SessionTreeWorkspace({ embedded, standalone, standaloneConfig, propSessionId, onDragStart, fullscreenTargetRef }) {
+        function SessionTreeWorkspace({ embedded, standalone, standaloneConfig, propSessionId, onDragStart, fullscreenTargetRef, slotProps }) {
           useInjectCss();
           const ov = useOverlayState();
+          const resolvedTheme = useResolvedTheme(slotProps && slotProps.useTheme);
+          if (propSessionId) latestSlotSessionId = String(propSessionId);
+          if (propSessionId && slotProps && slotProps.inputActions) {
+            latestSessionInputActions.set(String(propSessionId), slotProps.inputActions);
+          }
           const selfRootRef = useRef(null);
           const [isFullscreen, setIsFullscreen] = useState(false);
           const [cssFullscreen, setCssFullscreen] = useState(false);
@@ -4175,7 +4205,7 @@
             );
           }
 
-          const ditTheme = detectLightTheme() ? "light" : "dark";
+          const ditTheme = resolvedTheme;
           const rootClass = (embedded ? "dit-embedded" : "") + (cssFullscreen ? " dit-fullscreen-fallback" : "");
           return h("div", {
             ref: selfRootRef,
@@ -4269,10 +4299,11 @@
         }
 
         /* ── Floating Overlay Host (shell.overlay): Collapsible Pill + Resizable Dock/Float Window ── */
-        function SessionTreeOverlayHost() {
+        function SessionTreeOverlayHost({ slotProps } = {}) {
           useInjectCss();
           const ov = useOverlayState();
           const embeddedActive = useEmbeddedActive();
+          const overlayTheme = useResolvedTheme(slotProps && slotProps.useTheme);
           const [miniStat, setMiniStat] = useState({ turns: 0, compactions: 0, running: false });
           const shellRootRef = useRef(null);
 
@@ -4600,8 +4631,8 @@
                 : Object.assign({ opacity: panelOpacity }, noBlurStyle);
 
           return h(react.Fragment, null,
-            h("div", { ref: shellRootRef, className: shellClass, "data-dit-theme": detectLightTheme() ? "light" : "dark", style: shellStyle },
-              h(SessionTreeWorkspace, { embedded: false, onDragStart: startFloatMove, fullscreenTargetRef: shellRootRef }),
+            h("div", { ref: shellRootRef, className: shellClass, "data-dit-theme": overlayTheme, style: shellStyle },
+              h(SessionTreeWorkspace, { embedded: false, onDragStart: startFloatMove, fullscreenTargetRef: shellRootRef, slotProps }),
               !isFs && isDock ? h("div", { className: "dit-resize-bottom", title: "拖拽调节悬浮区高度", onMouseDown: startDockResize }) : null,
               !isFs && isFloat ? h("div", { className: "dit-resize-corner", title: "拖拽调节窗口大小", onMouseDown: startFloatResize }) : null
             ),
@@ -4610,10 +4641,16 @@
         }
 
         /* ── Input Bar Trigger Button (conversation.input.right) ── */
-        function InputTriggerButton() {
+        function InputTriggerButton({ slotProps } = {}) {
           useInjectCss();
           const ov = useOverlayState();
           const embeddedActive = useEmbeddedActive();
+          if (slotProps && slotProps.sessionId) {
+            latestSlotSessionId = String(slotProps.sessionId);
+            if (slotProps.inputActions) {
+              latestSessionInputActions.set(String(slotProps.sessionId), slotProps.inputActions);
+            }
+          }
           return h("button", {
             type: "button",
             className: "dit-input-trigger" + (ov.open || embeddedActive ? " on" : ""),
@@ -4670,7 +4707,7 @@
               name: "shell.overlay",
               id: "dsh-intent-tree-overlay",
               order: 55,
-            }, () => h(SessionTreeOverlayHost)));
+            }, (slotProps) => h(SessionTreeOverlayHost, { slotProps })));
           } catch (e) {
             console.warn("[dsh-intent-tree] shell.overlay register failed:", e);
           }
@@ -4682,7 +4719,7 @@
               id: "intent-tree",
               order: 24,
               label: () => "原意树",
-            }, (props) => h(SessionTreeWorkspace, { embedded: true, propSessionId: props && props.sessionId })));
+            }, (slotProps) => h(SessionTreeWorkspace, { embedded: true, propSessionId: slotProps && slotProps.sessionId, slotProps })));
           } catch (e) {
             console.warn("[dsh-intent-tree] conversation.view register failed:", e);
           }
@@ -4693,7 +4730,7 @@
               name: "conversation.input.right",
               id: "dsh-intent-tree-trigger",
               order: 22,
-            }, () => h(InputTriggerButton)));
+            }, (slotProps) => h(InputTriggerButton, { slotProps })));
           } catch { /* optional slot */ }
         }
 

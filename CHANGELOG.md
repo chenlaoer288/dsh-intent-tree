@@ -4,6 +4,21 @@
 
 ---
 
+## [0.3.1] - 2026-12-15
+
+> GitHub Release: [v0.3.1](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.3.1)
+
+### 适配与修复 (Compatibility & Fixed)
+- **全面适配 DeepSeek Harness `0.3.0-rc.2`（向下兼容 `0.2.0-rc.2` ~ `0.3.x`）**：
+  - **标准化 HTTP 路由鉴权（`webServer.register` `auth` + `ctx.connection.admit`）**：
+    - 适配 DSH `0.3.0` 将 `webServer.register` 默认鉴权收紧为 `required` 且用 `ctx.connection.admit()` 取代 `requestRejection()` 的破坏性变更；
+    - 新增 `createRouteAuthPolicy` 动态策略选择器与新版 `createGuard`：常规路由及 `POST /popout` 始终强制走 DSH 宿主认证（`required` + `PeerScope` / `connection.admit`），而携带本插件签发 `popToken` 的本机跨屏独立浮窗请求（`/standalone`、`/bridge/*`、`/tree` 等）以 `anonymous` 放行并仍受 DSH Host/Origin 校验与本机回环校验保护，彻底修复 DSH `0.3.0` 下跨屏浮窗返回 `401 Unauthorized` 的问题。
+  - **四级会话读取降级链新增 `ctx.sessionData`（`@deepseek-ai/dsh-session-data`）**：支持 `ctx.sessionQuery` → `ctx.sessions`（兼容 `snapshotEvents()` 与新版 `readonlyView()`）→ `ctx.sessionData.open()` → `ctx.sessionPersistence.open()`。
+  - **React 19 与 DSH `0.3.0` 标准 Slot Props 适配**：通过全量 React 19.3 运行时检查（零废弃 API）；接入 `GlobalStandardProps` 中的 `props.useTheme` 实时响应主题切换、接入 `props.sessionId` 与 `props.inputActions` 作为活跃会话识别与 Quote 引用注入的一级通道（优先于 `conversation.input.for(actx)` / `shell()`）。
+  - **声明官方兼容性字段 `engines.dsh`**：在 `package.json` 新增 `"engines": { "dsh": ">=0.2.0-rc.2 <0.4.0-0" }`，同步更新 `dshTarget: "0.3.0-rc.2"`、`dshTargets` 与安装脚本的 Profile 版本自动探测逻辑，在 DSH `0.3.0-rc.2` 插件管理页原生通过兼容性校验，无需手动豁免。
+
+---
+
 ## [0.3.0] - 2026-12-07
 
 > GitHub Release: [v0.3.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.3.0)

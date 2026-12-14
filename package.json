@@ -1,6 +1,6 @@
 {
   "name": "dsh-intent-tree",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "DeepSeek Harness 会话原意进程树与压缩点审计插件：自动将百轮长会话提炼为主/支线结构化概括树，透视压缩摘要与遗漏原意，支持独立推理强度调节、审查汇总报告、跨屏独立浮窗、一键全屏与一键引用释放。Intent & Compaction Tree plugin for DeepSeek Harness.",
   "type": "module",
   "main": "./lib/index.js",
@@ -51,7 +51,7 @@
   "dsh": {
     "id": "dsh-intent-tree",
     "name": "原意进程树",
-    "version": "0.2.0",
+    "version": "0.3.1",
     "repo": "chenlaoer288/dsh-intent-tree",
     "permissions": "只读会话事件流、本地缓存与报错日志目录读写($DSH_HOME/data/dsh-intent-tree)、独立旁路模型调用(ctx.llm)、Web UI 悬浮窗/标签页与本机跨屏独立浮窗",
     "bundle": {
@@ -71,12 +71,16 @@
     },
     "install": {
       "preferred": "tarball",
-      "tarball": "https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.2.0/dsh-intent-tree-0.2.0.tgz",
+      "tarball": "https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.3.1/dsh-intent-tree-0.3.1.tgz",
       "git": "https://github.com/chenlaoer288/dsh-intent-tree.git"
     }
   },
-  "dshTarget": "0.2.2-rc.5",
+  "dshTarget": "0.3.0-rc.2",
   "dshTargets": [
+    "0.3.0-rc.2",
+    "0.3.0-rc.1",
+    "0.3.0-alpha.1",
+    "0.2.3-alpha.4",
     "0.2.2-rc.5",
     "0.2.2-rc.3",
     "0.2.2-rc.1",
@@ -93,6 +97,7 @@
     }
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.0.0",
+    "dsh": ">=0.2.0-rc.2 <0.4.0-0"
   }
 }

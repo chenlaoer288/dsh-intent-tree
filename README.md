@@ -12,7 +12,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-f59e0b.svg)](#)
 
 </div>
@@ -94,8 +94,9 @@
 | **macOS（Apple Silicon / Intel，Desktop & Web）** | ✅ 完整支持 | 自动避让 macOS 左上角红绿灯标题栏（`42px`），自动切换 `⌥⇧T` 与 `⌘ + 滚轮` 缩放，安装脚本使用 POSIX Symlink |
 | **Linux（Desktop & Web）** | ✅ 完整支持 | POSIX 路径与 Symlink 完整适配 |
 | **深色主题 & 浅色主题** | ✅ 自动跟随 | 复用 DSH 原生 `--dsw-alias-*` 变量并自动识别亮/暗模式调整高亮文字对比度 |
-| **DeepSeek Harness `0.2.2-rc.x`** | ✅ 主力验证 | 完整验证 `sessionQuery`、`sessionPersistence`、`llm.stream`、`conversation.input.insertQuote`、`shell.overlay` |
-| **DeepSeek Harness `0.2.0` / `0.2.1`** | ✅ 兼容兜底 | 三级会话读取兜底（`sessionQuery` → `sessions` → `sessionPersistence`）、三级输入框注入兜底（`input.shell` → `input.for` → DOM/剪贴板） |
+| **DeepSeek Harness `0.3.0-rc.2`** | ✅ 原生适配 | 完整适配 React 19、标准化 `webServer.auth` + `connection.admit()`、`sessionData`、`useTheme` / `inputActions` 标准 Slot Props，并声明 `engines.dsh` 原生通过兼容性校验 |
+| **DeepSeek Harness `0.2.2-rc.x`** | ✅ 完整验证 | 完整验证 `sessionQuery`、`sessionPersistence`、`llm.stream`、`conversation.input.insertQuote`、`shell.overlay` |
+| **DeepSeek Harness `0.2.0` / `0.2.1`** | ✅ 兼容兜底 | 四级会话读取兜底（`sessionQuery` → `sessions` → `sessionData` → `sessionPersistence`）、四级输入框注入兜底（`inputActions` → `input.for` → `input.shell` → DOM/剪贴板） |
 
 ---
 
@@ -121,7 +122,7 @@ node scripts/install.mjs --profile web --copy
 
 ```bash
 # 从 GitHub Release Tarball 安装
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.2.0/dsh-intent-tree-0.2.0.tgz
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.3.1/dsh-intent-tree-0.3.1.tgz
 
 # 或从本地目录安装
 dsh plugin --profile web add file:/path/to/dsh-intent-tree

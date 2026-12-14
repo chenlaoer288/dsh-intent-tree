@@ -39,7 +39,18 @@ const profileArg = String(flag("--profile", "all")).trim();
 const pkgMeta = JSON.parse(fs.readFileSync(path.join(SRC_ROOT, "package.json"), "utf8"));
 const pluginVersion = pkgMeta.version || "0.1.0";
 
-function detectDshVersion() {
+function detectDshVersion(profileDir) {
+  // 1. Prefer the profile's own installed @deepseek-ai/dsh-* package version (handles Desktop upgraded ahead of global CLI)
+  if (profileDir) {
+    try {
+      const pp = JSON.parse(fs.readFileSync(path.join(profileDir, "package.json"), "utf8"));
+      const deps = pp && pp.dependencies ? pp.dependencies : {};
+      for (const k of ["@deepseek-ai/dsh-mcp-client", "@deepseek-ai/dsh-computer-use", "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]) {
+        const v = String(deps[k] || "").replace(/^[~^]/, "").trim();
+        if (/^\d+\.\d+\.\d+/.test(v)) return v;
+      }
+    } catch { /* fallback to CLI */ }
+  }
   try {
     const r = process.platform === "win32"
       ? spawnSync("dsh --version", { encoding: "utf8", shell: true, windowsHide: true })
@@ -47,7 +58,7 @@ function detectDshVersion() {
     const out = String(r.stdout || "").trim().split(/\s+/).pop();
     if (out && /^\d+\.\d+\.\d+/.test(out)) return out;
   } catch { /* ignore */ }
-  return pkgMeta.dshTarget || "0.2.2-rc.5";
+  return pkgMeta.dshTarget || "0.3.0-rc.2";
 }
 
 function copyDirClean(src, dst) {
@@ -154,11 +165,14 @@ for (const prof of targetProfiles) {
 
     if (fs.existsSync(compatPath)) {
       try {
+        const profDshVer = detectDshVersion(profDir);
         fs.copyFileSync(compatPath, `${compatPath}.bak-before-${PLUGIN_NAME}-${stamp}`);
         const compat = JSON.parse(fs.readFileSync(compatPath, "utf8"));
         const key = `${PLUGIN_NAME}@${pluginVersion}`;
         const existing = Array.isArray(compat[key]) ? compat[key] : [];
-        if (!existing.includes(dshVer)) existing.push(dshVer);
+        for (const v of [profDshVer, dshVer]) {
+          if (v && !existing.includes(v)) existing.push(v);
+        }
         compat[key] = existing;
         writeAtomic(compatPath, JSON.stringify(compat, null, 2) + "\n");
       } catch { /* optional */ }

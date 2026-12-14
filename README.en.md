@@ -12,7 +12,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-f59e0b.svg)](#)
 
 </div>
@@ -49,7 +49,7 @@ Long-running AI agent sessions (50–200+ turns) inevitably go through multiple 
 * **OS**: Windows 10/11, macOS (Apple Silicon & Intel), Linux
 * **Surfaces**: DeepSeek Harness Desktop (Electron — automatic titlebar safe insets for both Windows window controls and macOS traffic lights) & `dsh web` (browser)
 * **Themes**: Automatic Dark & Light theme contrast adaptation
-* **DSH Versions**: Verified on `0.2.2-rc.5`; graceful fallbacks for `0.2.0-rc.2` ~ `0.2.2-rc.x`
+* **DSH Versions**: Verified on `0.3.0-rc.2` (React 19, `webServer.auth` + `connection.admit`, `sessionData`, `useTheme` / `inputActions` standard slot props, `engines.dsh`) and `0.2.2-rc.5`; graceful fallbacks for `0.2.0-rc.2` ~ `0.3.x`
 * **Runtime Dependencies**: Zero third-party npm packages
 
 ---

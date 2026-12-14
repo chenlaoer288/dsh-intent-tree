@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { extractSessionTimeline, buildMergedTreeNodes, crossBaseName, crossDirName } from "../lib/extractor.js";
 import { IntentTreeStore } from "../lib/store.js";
 import { extractJsonPayload, resolveSidecarModel, resolveValidReasoningEffort } from "../lib/analyzer.js";
-import { createIntentTreeRuntime } from "../lib/index.js";
+import { createIntentTreeRuntime, createRouteAuthPolicy, createGuard } from "../lib/index.js";
 
 function makeSyntheticSessionEvents(cwd = "/Users/dev/auth-service") {
   const t0 = 1764000000000;
@@ -614,4 +614,109 @@ test("standalone popout HTML, mini-react asset, popout token, and SSE quote-rele
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("DSH 0.3.0-rc.2 compatibility: webServer auth policy, connection.admit guard, sessionData fallback, and engines.dsh", async () => {
+  const validTok = "a".repeat(64);
+  const verify = (t) => t === validTok;
+  const authPolicy = createRouteAuthPolicy(verify);
+
+  // 1. DSH 0.3.0 WebAuthRequest uses URL instance + Headers/Record + socket
+  assert.equal(authPolicy({
+    url: new URL(`http://127.0.0.1:43120/dsh-intent-tree/standalone?popToken=${validTok}`),
+    headers: new Headers(),
+    socket: { remoteAddress: "127.0.0.1" },
+  }), "anonymous");
+  assert.equal(authPolicy({
+    url: new URL("http://127.0.0.1:43120/dsh-intent-tree/tree?sessionId=s-1"),
+    headers: new Headers({ "x-dit-popout-token": validTok }),
+    socket: { remoteAddress: "::1" },
+  }), "anonymous");
+  // POST /popout must NEVER become anonymous even with a valid popToken
+  assert.equal(authPolicy({
+    url: new URL(`http://127.0.0.1:43120/dsh-intent-tree/popout?popToken=${validTok}`),
+    headers: new Headers({ "x-dit-popout-token": validTok }),
+    socket: { remoteAddress: "127.0.0.1" },
+  }), "required");
+  // Non-loopback clients must ALWAYS require full DSH auth
+  assert.equal(authPolicy({
+    url: new URL(`http://192.168.1.50:43120/dsh-intent-tree/standalone?popToken=${validTok}`),
+    headers: new Headers({ "x-dit-popout-token": validTok }),
+    socket: { remoteAddress: "192.168.1.50" },
+  }), "required");
+  // Normal requests without popToken require full DSH auth
+  assert.equal(authPolicy({
+    url: new URL("http://127.0.0.1:43120/dsh-intent-tree/health"),
+    headers: new Headers(),
+    socket: { remoteAddress: "127.0.0.1" },
+  }), "required");
+
+  // 2. Guard supports DSH 0.3.0 pre-admitted PeerScope AND ctx.connection.admit()
+  let admitResult = { peer: { signal: { aborted: false } } };
+  const guard = createGuard(() => ({ admit: () => admitResult }), verify);
+  const makeMockRes = () => {
+    const out = { status: 0, body: "" };
+    return {
+      out,
+      writeHead(s) { out.status = s; },
+      end(b) { out.body = String(b || ""); },
+    };
+  };
+
+  // Pre-admitted peer passes immediately
+  const reqPeer = { url: "/dsh-intent-tree/health", method: "GET", headers: { host: "127.0.0.1:43120" }, socket: { remoteAddress: "127.0.0.1" } };
+  assert.equal(guard(reqPeer, makeMockRes(), { signal: { aborted: false } }), true);
+  assert.equal(reqPeer.__ditAuthKind, "dsh");
+
+  // connection.admit returning { peer } passes
+  const reqAdmitOk = { url: "/dsh-intent-tree/health", method: "GET", headers: { host: "127.0.0.1:43120" }, socket: { remoteAddress: "127.0.0.1" } };
+  assert.equal(guard(reqAdmitOk, makeMockRes()), true);
+  assert.equal(reqAdmitOk.__ditAuthKind, "dsh");
+
+  // connection.admit returning { rejection: 401 } blocks unauthenticated requests
+  admitResult = { rejection: 401 };
+  const resDeny = makeMockRes();
+  const reqDeny = { url: "/dsh-intent-tree/health", method: "GET", headers: { host: "127.0.0.1:43120" }, socket: { remoteAddress: "127.0.0.1" } };
+  assert.equal(guard(reqDeny, resDeny), false);
+  assert.equal(resDeny.out.status, 401);
+
+  // connection.admit rejecting still allows loopback popout token on non-/popout routes
+  const reqPopOk = { url: "/dsh-intent-tree/tree?sessionId=s-1", method: "GET", headers: { host: "127.0.0.1:43120", "x-dit-popout-token": validTok }, socket: { remoteAddress: "127.0.0.1" } };
+  assert.equal(guard(reqPopOk, makeMockRes()), true);
+  assert.equal(reqPopOk.__ditAuthKind, "popout");
+
+  // connection.admit rejecting MUST still block /popout even with popToken
+  const resPopDeny = makeMockRes();
+  const reqPopDeny = { url: "/dsh-intent-tree/popout", method: "POST", headers: { host: "127.0.0.1:43120", "x-dit-popout-token": validTok }, socket: { remoteAddress: "127.0.0.1" } };
+  assert.equal(guard(reqPopDeny, resPopDeny), false);
+  assert.equal(resPopDeny.out.status, 401);
+
+  // 3. Tier-3 ctx.sessionData.open() fallback works when sessionQuery & live sessions are absent
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-sd-"));
+  try {
+    const events = makeSyntheticSessionEvents("/Users/dev/auth-service");
+    const runtime = createIntentTreeRuntime({
+      store: new IntentTreeStore(tmpDir),
+      getLlm: () => null,
+      getSessions: () => ({ list: () => [], get: () => undefined }),
+      getSessionQuery: () => undefined,
+      getSessionData: () => ({
+        open: async (id) => ({
+          header: { id, cwd: "/Users/dev/auth-service", createdAt: 1764000000000, origin: "user" },
+          snapshotEvents: () => events,
+        }),
+      }),
+    });
+    const { tree } = await runtime.getSessionTree("session-sd-1");
+    assert.equal(tree.nodes.length, 4);
+    assert.equal(tree.stats.summaryCompactions, 1);
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. package.json declares engines.dsh & 0.3.0-rc.2 target
+  const pkg = JSON.parse(await fsp.readFile(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.dshTarget, "0.3.0-rc.2");
+  assert.ok(pkg.engines && typeof pkg.engines.dsh === "string" && pkg.engines.dsh.includes("0.2.0-rc.2"));
+  assert.equal(pkg.dsh.version, pkg.version);
 });
