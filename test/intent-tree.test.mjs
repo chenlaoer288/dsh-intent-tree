@@ -7,7 +7,14 @@ import path from "node:path";
 import vm from "node:vm";
 import { Readable } from "node:stream";
 
-import { extractSessionTimeline, buildMergedTreeNodes, crossBaseName, crossDirName } from "../lib/extractor.js";
+import {
+  extractSessionTimeline,
+  buildMergedTreeNodes,
+  crossBaseName,
+  crossDirName,
+  auditPinsAgainstCompaction,
+  computeContextHealth,
+} from "../lib/extractor.js";
 import { IntentTreeStore } from "../lib/store.js";
 import { extractJsonPayload, resolveSidecarModel, resolveValidReasoningEffort } from "../lib/analyzer.js";
 import { createIntentTreeRuntime, createRouteAuthPolicy, createGuard } from "../lib/index.js";
@@ -714,9 +721,232 @@ test("DSH 0.3.0-rc.2 compatibility: webServer auth policy, connection.admit guar
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
 
-  // 4. package.json declares engines.dsh & 0.3.0-rc.2 target
+  // 4. package.json declares engines.dsh & 0.3.0-rc.4 target
   const pkg = JSON.parse(await fsp.readFile(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.dshTarget, "0.3.0-rc.2");
+  assert.equal(pkg.dshTarget, "0.3.0-rc.4");
+  assert.ok(Array.isArray(pkg.dshTargets) && pkg.dshTargets.includes("0.3.0-rc.4") && pkg.dshTargets.includes("0.3.0-rc.2"));
   assert.ok(pkg.engines && typeof pkg.engines.dsh === "string" && pkg.engines.dsh.includes("0.2.0-rc.2"));
   assert.equal(pkg.dsh.version, pkg.version);
+});
+
+test("v0.4.0 upgrades: DSH 0.3.0-rc.4 events, pinned intent anchors, compaction guardrail, context health, turn-raw, and handoff pack", async () => {
+  const t0 = 1765000000000;
+  const rc4Events = [
+    { type: "request/header", seq: 0, time: t0, data: { header: { config: { provider: "deepseek", model: "deepseek-chat" } } } },
+    { type: "session/title", seq: 1, time: t0 + 10, data: { title: "零停机鉴权网关改造" } },
+    { type: "turn/start", seq: 2, time: t0 + 20, data: { turn: 1 } },
+    {
+      type: "user/message",
+      seq: 3,
+      time: t0 + 30,
+      surfaceOp: "append",
+      data: { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "改造网关鉴权模块，绝对不能修改 PostgreSQL 数据库 schema，且必须保持 401 错误透传。" }] },
+    },
+    {
+      type: "tool/ptc-dispatch",
+      seq: 4,
+      time: t0 + 50,
+      data: {
+        turn: 1,
+        calls: [
+          { callId: "ptc-1", name: "edit_file", arguments: JSON.stringify({ path: "src/gateway/auth.ts" }) },
+          { callId: "ptc-2", name: "run_tests", input: { command: "npm test" } },
+        ],
+      },
+    },
+    {
+      type: "workspace/changes",
+      seq: 5,
+      time: t0 + 60,
+      data: { turn: 1, files: ["src/gateway/middleware.ts"] },
+    },
+    {
+      type: "todo/write",
+      seq: 6,
+      time: t0 + 70,
+      data: {
+        turn: 1,
+        todos: [
+          { content: "实现并发刷新互斥锁", status: "completed" },
+          { content: "补齐边界 401 集成测试", status: "in_progress" },
+        ],
+      },
+    },
+    {
+      type: "tool/result",
+      seq: 7,
+      time: t0 + 80,
+      data: {
+        turn: 1,
+        callId: "ptc-2",
+        error: { code: "E_TEST_TIMEOUT", name: "TimeoutError", message: "integration test timed out" },
+        message: { toolCallId: "ptc-2", isError: true, content: [{ type: "text", text: "timeout" }] },
+      },
+    },
+    {
+      type: "assistant/message",
+      seq: 8,
+      time: t0 + 90,
+      data: {
+        turn: 1,
+        step: 1,
+        message: { role: "assistant", content: [{ type: "text", text: "已完成互斥锁改造，但集成测试出现超时待排查。" }] },
+        usage: { inputTokens: 12000, outputTokens: 800, cacheReadTokens: 9000 },
+      },
+    },
+    { type: "turn/end", seq: 9, time: t0 + 100, data: { turn: 1, reason: { kind: "completed" } } },
+    { type: "compaction/start", seq: 10, time: t0 + 200, data: { compactionId: "cmp-rc4", turn: 1 } },
+    {
+      type: "compaction/summary",
+      seq: 11,
+      time: t0 + 250,
+      data: {
+        compactionId: "cmp-rc4",
+        summary: [{ type: "text", text: "已修改 src/gateway/auth.ts 完成并发互斥锁。" }],
+        shadowedRange: { start: 2, end: 9 },
+        shadowedSeqs: [2, 3, 4, 8, 9],
+        shadowedTokenCount: 11500,
+        provider: "deepseek",
+        model: "deepseek-chat",
+      },
+    },
+    { type: "compaction/end", seq: 12, time: t0 + 260, data: { compactionId: "cmp-rc4" } },
+  ];
+
+  // 1. Extractor captures rc.4 session/title, PTC dispatch, workspace/changes, todo/write, structured tool error
+  const tl = extractSessionTimeline({ header: { id: "s-rc4", cwd: "/repo/gateway", createdAt: t0 }, events: rc4Events });
+  assert.equal(tl.sessionTitle, "零停机鉴权网关改造");
+  assert.equal(tl.turns.length, 1);
+  assert.equal(tl.turns[0].tools.length, 2);
+  assert.ok(tl.turns[0].tools[0].ptc);
+  assert.ok(tl.turns[0].touchedFiles.includes("src/gateway/auth.ts"));
+  assert.ok(tl.turns[0].touchedFiles.includes("src/gateway/middleware.ts"));
+  assert.equal(tl.turns[0].todos.length, 2);
+  assert.ok(tl.turns[0].toolErrors[0].reason.includes("[E_TEST_TIMEOUT]"));
+
+  // 2. HTTP /pin, compaction guardrail missingPins, /turn-raw, and contextHealth
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-v040-"));
+  try {
+    let capturedAuditPrompt = "";
+    const fakeLlm = {
+      listProviders: () => [{ id: "deepseek", name: "DeepSeek" }],
+      listModels: async () => [{ id: "deepseek-chat", name: "DeepSeek Chat" }],
+      stream: async function* (opts) {
+        capturedAuditPrompt = String(opts.messages?.[0]?.content?.[0]?.text || "");
+        yield {
+          type: "text-delta",
+          text: JSON.stringify({
+            fidelityScore: 58,
+            summaryDigest: "摘要仅保留了互斥锁，丢失数据库 schema 约束",
+            keptPoints: ["修改 src/gateway/auth.ts 实现互斥锁"],
+            lostRequirements: [{ turn: 1, requirement: "禁止修改 PostgreSQL schema", severity: "high", recallPrompt: "请恢复硬约束：禁止修改 PostgreSQL schema" }],
+            distortionWarnings: [],
+          }),
+        };
+        yield { type: "finish", reason: { kind: "stop" } };
+      },
+    };
+    const runtime = createIntentTreeRuntime({
+      store: new IntentTreeStore(tmpDir),
+      getLlm: () => fakeLlm,
+      getSessions: () => ({ list: () => [], get: () => undefined }),
+      getSessionQuery: () => ({
+        listSessions: async () => [],
+        readSession: async () => ({ header: { id: "s-rc4", cwd: "/repo/gateway", createdAt: t0 }, events: rc4Events }),
+      }),
+    });
+
+    // Pin turn 1 + add custom constraint
+    const invoke = async (method, url, body) => {
+      let status = 0, out = "";
+      const req = Object.assign(Readable.from(body ? [JSON.stringify(body)] : []), {
+        method,
+        url,
+        headers: { host: "127.0.0.1:43120" },
+      });
+      await runtime.handleHttp(req, { writeHead(s) { status = s; }, end(b) { out = String(b || ""); } });
+      return { status, json: JSON.parse(out) };
+    };
+
+    const pin1 = await invoke("POST", "/dsh-intent-tree/pin", { sessionId: "s-rc4", action: "toggle-turn", turn: 1 });
+    assert.equal(pin1.status, 200);
+    assert.equal(pin1.json.tree.title, "零停机鉴权网关改造");
+    assert.equal(pin1.json.tree.pins.length, 1);
+    assert.equal(pin1.json.tree.nodes[0].pinned, true);
+
+    const pin2 = await invoke("POST", "/dsh-intent-tree/pin", {
+      sessionId: "s-rc4",
+      action: "add",
+      text: "绝对不能修改 PostgreSQL 数据库 schema，且保持零外部依赖",
+    });
+    assert.equal(pin2.status, 200);
+    assert.equal(pin2.json.tree.pins.length, 2);
+
+    // Compaction guardrail deterministically flags missing pin in summary
+    const comp = pin2.json.tree.compactions[0];
+    assert.ok(Array.isArray(comp.missingPins) && comp.missingPins.length >= 1);
+    assert.ok(comp.missingPins.some((mp) => mp.text.includes("PostgreSQL")));
+
+    // Context health telemetry computed accurately
+    const ch = pin2.json.tree.contextHealth;
+    assert.equal(ch.totalInputTokens, 12000);
+    assert.equal(ch.cacheHitRate, 75);
+    assert.equal(ch.shadowedTokensTotal, 11500);
+    assert.equal(ch.totalTools, 2);
+    assert.equal(ch.toolErrorCount, 1);
+    assert.equal(ch.turnSeries.length, 1);
+
+    // Sidecar compaction audit receives active pins in prompt
+    await runtime.analyzer.startAnalysis({
+      sessionId: "s-rc4",
+      timeline: tl,
+      currentTree: pin2.json.tree,
+      mode: "compactions",
+    });
+    for (let i = 0; i < 40 && runtime.analyzer.getStatus("s-rc4").running; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.ok(capturedAuditPrompt.includes("PostgreSQL"), "compaction audit prompt should inject active pins");
+
+    // Lossless verbatim turn peek endpoint `/turn-raw`
+    const rawResp = await invoke("GET", "/dsh-intent-tree/turn-raw?sessionId=s-rc4&turn=1");
+    assert.equal(rawResp.status, 200);
+    assert.ok(rawResp.json.raw.userPrompts[0].text.includes("PostgreSQL"));
+    assert.equal(rawResp.json.raw.todos.length, 2);
+    assert.equal(rawResp.json.raw.tools.length, 2);
+
+    // Verify client.js exports formatHandoffPack and passes summaryLabel to insertQuote
+    const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
+    assert.ok(clientSrc.includes("input.insertQuote(payload, summaryLabel"));
+    let loadedSpec = null;
+    const sandbox = {
+      window: { __ModuleLoader__: { load(spec) { loadedSpec = spec; } }, innerWidth: 1440, innerHeight: 900, location: { port: "43120", origin: "http://127.0.0.1:43120" } },
+      navigator: { userAgent: "Electron", platform: "Win32" },
+      location: { port: "43120", origin: "http://127.0.0.1:43120" },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      console,
+      URL,
+      URLSearchParams,
+      Map,
+      Set,
+      Math,
+      JSON,
+      Date,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+    };
+    vm.runInNewContext(clientSrc, sandbox);
+    const mod = loadedSpec.factory(() => ({ createElement: () => null, Fragment: Symbol(), useState: () => [null, () => {}], useEffect: () => {}, useCallback: (f) => f, useRef: () => ({}), useMemo: (f) => f() }));
+    const { tree: finalTree } = await runtime.getSessionTree("s-rc4");
+    const handoff = mod.__test.formatHandoffPack(finalTree, { includeSide: true, includeFiles: true, compact: false });
+    assert.ok(handoff.includes("跨会话交接包"));
+    assert.ok(handoff.includes("不可违背的原意锚点与硬约束"));
+    assert.ok(handoff.includes("PostgreSQL"));
+    assert.ok(handoff.includes("src/gateway/auth.ts"));
+    assert.ok(handoff.includes("补齐边界 401 集成测试"));
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
 });

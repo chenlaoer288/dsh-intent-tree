@@ -4,6 +4,34 @@
 
 ---
 
+## [0.4.0] - 2026-12-19
+
+> GitHub Release: [v0.4.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.4.0)
+
+### 适配 (Compatibility — DeepSeek Harness `0.3.0-rc.4`)
+- **全面适配 DeepSeek Harness `0.3.0-rc.4`（兼容 `0.2.0-rc.2` ~ `0.3.x`，Node `>=22` / `24.22.3` / `26.13.1`）**：
+  - **新增 `0.3.0-rc.4` 会话事件全量解析**：支持 `tool/ptc-dispatch` / `tool/ptc-dispatch-start`（PTC 批量工具调用轨迹）、`session/title`（原生标题事件兜底）、`todo/write`（原生待办进度提取）、`workspace/changes`（工作区文件变更遥测），以及新版结构化工具错误码（`error.code` / `error.name` / `error.message`）与 `turn/end` 中断原因描述；
+  - **原生 Quote 摘要标签优化**：对接 DSH `0.3.0-rc.4` `inputActions.insertQuote(text, summary)` 签名，引用块芯片现可直接展示清晰可读标题（如 `T12 地图标注` / `📦 交接包` / `📌 召回缺失锚点`）；
+  - **跨平台安装脚本精确探测 Desktop 版本**：`scripts/install.mjs` 新增读取 Desktop `resources/runtime/primary-runtime/runtime.json`（`desktopVersion`），避免 Electron 桌面端升级领先于全局 CLI 时误写旧版本号到 `compatibility.json`。
+
+### 新增 (Added — 参考 Antigravity / Codex / Claude Code / GitHub 优秀实践)
+- **📌 原意锚点 & 防遗忘硬约束守护（Pinned Intent Anchors + Compaction Guardrail）**：
+  - 任意轮次卡片（树状图/清单）与详情抽屉一键点击 **`📌`** 钉选为原意锚点，亦可在报告中心手动添加全局硬约束（持久化在 `tree.pins`，新增 `POST /dsh-intent-tree/pin` 接口）；
+  - 子栏新增 **`📌 锚点`** 专属筛选器与计数徽章；
+  - **零成本实时守卫 + 旁路 LLM 深度核查**：每次上下文压缩自动零成本比对全部已钉选锚点并标出 `missingPins`（压缩卡片亮起 `📌 N 锚点疑漏` 告警、支持一键召回）；执行旁路 LLM 压缩保真度审计时自动注入全部锚点作为高危优先核查项。
+- **📦 一键跨会话交接包（Structured Session Handoff Pack）**：
+  - 顶栏新增 **`📦 交接`** 入口，报告中心升级为 **5 标签页**（新增 **`📦 交接包`**）：一键将当前百轮长会话提炼为可直接喂给新会话的高密度交接提示词（核心主线 + 原意锚点 + 关键里程碑 + 去重未决项 + 压缩高危遗漏原意 + 核心文件索引 + 可选支线摘要）；
+  - 支持「含涉及文件 / 含支线 / 精简模式」实时切换、字数与估算 Token 提示、自由编辑微调，以及一键**引用块插入当前/新会话 / 写入输入框 / 复制交接 Prompt**。
+- **📈 上下文健康度 & 压缩失真雷达（Context Health & Fidelity Radar）**：
+  - 报告中心「📋 项目总览」新增零依赖纯 SVG **上下文水位锯齿与压缩保真度雷达图**：按轮次直观展示输入 Token 增长水位、主/支线与锚点/报错分布，并在对应轮次叠加每次压缩虚线与保真度评分（点击柱条直达对应轮次）；
+  - 同步展示累计输入 Token、缓存命中率（Cache Hit %）、压缩回收 Token 总量、工具调用/报错次数与主线专注度；节点卡片底部同步显示单轮 Token/工具数微标。
+- **🔍 无损原文按需透视（Lossless Verbatim Turn Peek）**：
+  - 新增 `GET /dsh-intent-tree/turn-raw` 按需只读接口（直接命中热缓存 0ms 响应，不膨胀主列表流量）；
+  - 节点详情抽屉新增可折叠 **`📜 本轮无损原文`** 面板，随时展开核对**用户逐字原话、本轮 Todo 快照、完整工具调用轨迹（含 PTC）与助手完整回复**，支持一键「引用用户原话」，兼顾高密度摘要与 100% 无损溯源。
+- **⌨️ 极速键盘流**：画布打开时支持 `/` 聚焦搜索、`[` / `]` 在当前筛选轮次间单步快速审查、`Esc` 按层级依次关闭报告弹窗 → 详情抽屉 → 全屏。
+
+---
+
 ## [0.3.1] - 2026-12-15
 
 > GitHub Release: [v0.3.1](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.3.1)

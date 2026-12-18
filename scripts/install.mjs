@@ -39,8 +39,43 @@ const profileArg = String(flag("--profile", "all")).trim();
 const pkgMeta = JSON.parse(fs.readFileSync(path.join(SRC_ROOT, "package.json"), "utf8"));
 const pluginVersion = pkgMeta.version || "0.1.0";
 
+function detectDesktopAppVersion() {
+  const candidates = [];
+  if (process.platform === "win32") {
+    const drives = ["D:", "C:"];
+    for (const drv of drives) {
+      candidates.push(path.join(drv, "Programs", "DeepSeek Harness", "resources", "runtime", "primary-runtime", "runtime.json"));
+    }
+    const pf = process.env.ProgramFiles || "C:\\Program Files";
+    const local = process.env.LOCALAPPDATA || "";
+    candidates.push(path.join(pf, "DeepSeek Harness", "resources", "runtime", "primary-runtime", "runtime.json"));
+    if (local) {
+      candidates.push(path.join(local, "Programs", "DeepSeek Harness", "resources", "runtime", "primary-runtime", "runtime.json"));
+      candidates.push(path.join(local, "Programs", "deepseek-harness", "resources", "runtime", "primary-runtime", "runtime.json"));
+    }
+  } else if (process.platform === "darwin") {
+    candidates.push("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/runtime.json");
+    candidates.push(path.join(os.homedir(), "Applications", "DeepSeek Harness.app", "Contents", "Resources", "runtime", "primary-runtime", "runtime.json"));
+  }
+  for (const fp of candidates) {
+    try {
+      if (!fs.existsSync(fp)) continue;
+      const meta = JSON.parse(fs.readFileSync(fp, "utf8"));
+      const v = String(meta?.desktopVersion || "").trim();
+      if (/^\d+\.\d+\.\d+/.test(v)) return v;
+    } catch { /* try next */ }
+  }
+  return "";
+}
+
 function detectDshVersion(profileDir) {
-  // 1. Prefer the profile's own installed @deepseek-ai/dsh-* package version (handles Desktop upgraded ahead of global CLI)
+  // 1. For desktop profile, prefer the installed Electron app's exact desktopVersion (`runtime.json`)
+  const isDesktop = profileDir && path.basename(profileDir) === "desktop";
+  if (isDesktop || !profileDir) {
+    const deskVer = detectDesktopAppVersion();
+    if (deskVer) return deskVer;
+  }
+  // 2. Next prefer the profile's own installed @deepseek-ai/dsh-* package version
   if (profileDir) {
     try {
       const pp = JSON.parse(fs.readFileSync(path.join(profileDir, "package.json"), "utf8"));
@@ -58,7 +93,7 @@ function detectDshVersion(profileDir) {
     const out = String(r.stdout || "").trim().split(/\s+/).pop();
     if (out && /^\d+\.\d+\.\d+/.test(out)) return out;
   } catch { /* ignore */ }
-  return pkgMeta.dshTarget || "0.3.0-rc.2";
+  return pkgMeta.dshTarget || "0.3.0-rc.4";
 }
 
 function copyDirClean(src, dst) {

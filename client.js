@@ -12,7 +12,7 @@
         const { useState, useEffect, useCallback, useRef, useMemo } = react;
 
         const PLUGIN_ID = "dsh-intent-tree";
-        const CLIENT_VERSION = "0.3.1";
+        const CLIENT_VERSION = "0.4.0";
         const API_BASE = "/dsh-intent-tree";
         const STORAGE_KEY = "dsh-intent-tree:ui-v1";
 
@@ -654,7 +654,7 @@
 
           if (mode === "quote" && input && typeof input.insertQuote === "function") {
             try {
-              const ok = input.insertQuote(payload);
+              const ok = input.insertQuote(payload, summaryLabel ? String(summaryLabel).slice(0, 64) : undefined);
               if (ok) {
                 try { if (typeof input.focus === "function") input.focus(); } catch { /* ignore */ }
                 showToast("已以引用块插入当前会话输入框", "ok");
@@ -1666,7 +1666,67 @@
   background: rgba(77,107,254,0.12);
   border-color: rgba(77,107,254,0.65);
 }
+.dit-node.pinned {
+  border-color: rgba(245,158,11,0.74);
+  box-shadow: 0 0 0 1px rgba(245,158,11,0.28), 0 4px 14px rgba(245,158,11,0.12);
+}
 .dit-node.dimmed { opacity: 0.28; }
+.dit-pin-btn {
+  padding: 0 3px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.38;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  flex-shrink: 0;
+}
+.dit-pin-btn:hover { opacity: 0.9; transform: scale(1.12); }
+.dit-pin-btn.on { opacity: 1; filter: drop-shadow(0 0 3px rgba(245,158,11,0.6)); }
+.dit-chart-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-2, #1c202b);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dit-raw-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(0,0,0,0.26);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+}
+[data-dit-theme="light"] .dit-raw-pre {
+  background: rgba(15,23,42,0.04);
+}
+.dit-handoff-area {
+  width: 100%;
+  min-height: 310px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.28));
+  background: var(--dsw-alias-bg-layer-2, #1a1e28);
+  color: var(--dsw-alias-label-primary, #e6e8ee);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+.dit-handoff-area:focus {
+  border-color: var(--dsw-alias-brand-primary, #4d6bfe);
+}
 
 .dit-node-head {
   display: flex;
@@ -2168,10 +2228,118 @@
           }, []);
         }
 
+        function formatHandoffPack(tree, options) {
+          if (!tree) return "";
+          const opts = Object.assign({ includeSide: false, includeFiles: true, compact: false }, options || {});
+          const nodes = Array.isArray(tree.nodes) ? tree.nodes : [];
+          const pins = Array.isArray(tree.pins) ? tree.pins : [];
+          const comps = (Array.isArray(tree.compactions) ? tree.compactions : []).filter((c) => c.kind === "summary");
+          const mainNodes = nodes.filter((n) => n.branch === "main");
+          const sideNodes = nodes.filter((n) => n.branch === "side");
+
+          const lines = [
+            `# 【跨会话交接包 · Session Handoff】${tree.title || tree.sessionId}`,
+            `> 来源工作区：\`${tree.cwd || tree.workspaceName || "当前项目"}\` ｜ 历史共 ${nodes.length} 轮（主线 ${mainNodes.length} / 支线 ${sideNodes.length}，压缩 ${comps.length} 次）`,
+            ``,
+            `## 1. 核心主线目标（请严格保持聚焦）`,
+            `${tree.mainlineGoal || "（延续原会话主线目标）"}`,
+          ];
+
+          if (pins.length > 0) {
+            lines.push(``, `## 2. 📌 不可违背的原意锚点与硬约束 (${pins.length})`);
+            for (const p of pins) {
+              lines.push(`- ${p.turn !== null && p.turn !== undefined ? `[T${p.turn}] ` : "[全局约束] "}${p.text}`);
+            }
+          }
+
+          const milestoneLimit = opts.compact ? 8 : 16;
+          const recentMain = mainNodes.slice(-milestoneLimit);
+          lines.push(``, `## ${pins.length > 0 ? "3" : "2"}. ✅ 主线关键里程碑与已确认产出`);
+          if (recentMain.length === 0) {
+            lines.push(`- 暂无已记录主线轮次。`);
+          } else {
+            for (const n of recentMain) {
+              const brief = (opts.compact ? String(n.didWhat || n.userTask || "").slice(0, 120) : String(n.didWhat || n.userTask || "").slice(0, 220)).replace(/\n+/g, " ");
+              lines.push(`- **T${n.turn} [${STATUS_META[n.status]?.label || n.status} ${n.completion}%] ${n.title}**：${brief}`);
+            }
+          }
+
+          const openSeen = new Set();
+          const openList = [];
+          for (const n of nodes) {
+            for (const iss of (n.openIssues || [])) {
+              const key = String(iss || "").trim();
+              if (!key || openSeen.has(key)) continue;
+              openSeen.add(key);
+              openList.push({ turn: n.turn, title: n.title, iss: key });
+            }
+          }
+          const openLimit = opts.compact ? 10 : 24;
+          lines.push(``, `## 待解决问题 / 未决项 (${openList.length})`);
+          if (openList.length === 0) {
+            lines.push(`- 当前无明显阻塞未决项。`);
+          } else {
+            for (const o of openList.slice(-openLimit)) {
+              lines.push(`- **[T${o.turn} · ${o.title}]** ${o.iss}`);
+            }
+          }
+
+          const highLost = [];
+          for (const c of comps) {
+            const cIdx = c.summaryIndex || c.index;
+            for (const lr of (c.audit?.lostRequirements || [])) {
+              if (lr.severity === "high" || !opts.compact) {
+                highLost.push({ compIdx: cIdx, turn: lr.turn, text: lr.recallPrompt || lr.requirement });
+              }
+            }
+            for (const mp of (c.missingPins || [])) {
+              highLost.push({ compIdx: cIdx, turn: mp.turn, text: `【锚点疑漏】${mp.text}` });
+            }
+          }
+          if (highLost.length > 0) {
+            lines.push(``, `## 🚨 需在新会话重点恢复的历史原意 (${highLost.length})`);
+            for (const item of highLost.slice(0, 12)) {
+              lines.push(`- [压缩#${item.compIdx}${item.turn ? ` / T${item.turn}` : ""}] ${item.text}`);
+            }
+          }
+
+          if (opts.includeFiles) {
+            const fileFreq = new Map();
+            for (const n of mainNodes) {
+              for (const f of (n.touchedFiles || [])) {
+                fileFreq.set(f, (fileFreq.get(f) || 0) + 1);
+              }
+            }
+            const topFiles = Array.from(fileFreq.entries()).sort((a, b) => b[1] - a[1]).slice(0, opts.compact ? 8 : 15);
+            if (topFiles.length > 0) {
+              lines.push(``, `## 📁 核心涉及文件`);
+              for (const [fp, cnt] of topFiles) {
+                lines.push(`- \`${fp}\` (${cnt} 轮涉及)`);
+              }
+            }
+          }
+
+          if (opts.includeSide && sideNodes.length > 0) {
+            lines.push(``, `## 🧭 支线探索摘要 (${sideNodes.length} 轮)`);
+            for (const sn of sideNodes.slice(-8)) {
+              lines.push(`- **T${sn.turn} [${sn.branchTopic || "支线"}] ${sn.title}**：${String(sn.didWhat || sn.userTask || "").slice(0, 120).replace(/\n+/g, " ")}`);
+            }
+          }
+
+          lines.push(
+            ``,
+            `## 👉 接力指令`,
+            `请基于以上上下文直接接续推进主线任务：先核对「原意锚点」与「未决项」，不要重复推翻已完成里程碑，有分歧时先向我确认。`
+          );
+          return lines.join("\n");
+        }
+
         function formatMarkdownReport(tree) {
           if (!tree) return "";
           const nodes = Array.isArray(tree.nodes) ? tree.nodes : [];
+          const pins = Array.isArray(tree.pins) ? tree.pins : [];
           const comps = (Array.isArray(tree.compactions) ? tree.compactions : []).filter((c) => c.kind === "summary");
+          const health = tree.contextHealth || {};
           const mainNodes = nodes.filter((n) => n.branch === "main");
           const sideNodes = nodes.filter((n) => n.branch === "side");
           const auditedComps = comps.filter((c) => c.audit);
@@ -2183,11 +2351,17 @@
             `# ${tree.title || tree.sessionId} · 原意进程与压缩审查报告`,
             ``,
             `- **项目核心主线**：${tree.mainlineGoal || "（未设定）"}`,
-            `- **总轮次**：${nodes.length}（主线 ${mainNodes.length} / 支线 ${sideNodes.length} / 已深度提炼 ${nodes.filter((n) => n.source === "llm").length}）`,
-            `- **上下文压缩**：${comps.length} 次（已审计 ${auditedComps.length} 次${avgFid !== null ? `，平均保真度 ${avgFid}%` : ""}）`,
-            ``,
-            `## 一、压缩保真度审查汇总`,
+            `- **总轮次**：${nodes.length}（主线 ${mainNodes.length} / 支线 ${sideNodes.length} / 主线专注度 ${health.mainlineRatio ?? 100}% / 已深度提炼 ${nodes.filter((n) => n.source === "llm").length}）`,
+            `- **上下文消耗**：输入 ${formatTokens(health.totalInputTokens || 0)} · 输出 ${formatTokens(health.totalOutputTokens || 0)} · 缓存命中 ${health.cacheHitRate || 0}% · 工具调用 ${health.totalTools || 0} 次（报错 ${health.toolErrorCount || 0}）`,
+            `- **上下文压缩**：${comps.length} 次（累计回收 ${formatTokens(health.shadowedTokensTotal || 0)} tokens，已审计 ${auditedComps.length} 次${avgFid !== null ? `，平均保真度 ${avgFid}%` : ""}）`,
           ];
+          if (pins.length > 0) {
+            lines.push(``, `## 📌 原意锚点 / 硬约束 (${pins.length})`);
+            for (const p of pins) {
+              lines.push(`- ${p.turn !== null && p.turn !== undefined ? `**[T${p.turn}]** ` : "**[全局]** "}${p.text}`);
+            }
+          }
+          lines.push(``, `## 一、压缩保真度审查汇总`);
           if (comps.length === 0) {
             lines.push(`- 当前会话尚未发生上下文压缩。`);
           } else {
@@ -2394,17 +2568,28 @@
           );
           const [health, setHealth] = useState(() => clientMetaCache.health);
           const [errorLogs, setErrorLogs] = useState(() => clientMetaCache.errors || []);
-          const [reportTab, setReportTab] = useState(null); // null | "overview" | "compactions" | "extraction" | "errors"
+          const [reportTab, setReportTab] = useState(null); // null | "overview" | "compactions" | "handoff" | "extraction" | "errors"
           const [tree, setTree] = useState(() => initialCachedTree);
           const [loading, setLoading] = useState(false);
           const [error, setError] = useState("");
 
           const [selectedItem, setSelectedItem] = useState(() => initialView?.selectedItem || null); // { kind: 'node', turn } | { kind: 'compaction', compactionId }
           const [checkedTurns, setCheckedTurns] = useState({});
-          const [filter, setFilter] = useState(() => initialView?.filter || "all"); // all | main | side | open | compact
+          const [filter, setFilter] = useState(() => initialView?.filter || "all"); // all | main | side | pinned | open | compact
           const [search, setSearch] = useState("");
+          const searchInputRef = useRef(null);
           const [viewMode, setViewMode] = useState(() => initialView?.viewMode || "graph"); // graph | list
           const [showPrunes, setShowPrunes] = useState(() => Boolean(clientMetaCache.health?.settings?.showPruneMarkers));
+
+          // v0.4.0: Pinned Intent Anchors, Lossless Verbatim Turn Peek, and Handoff Pack state
+          const [customPinDraft, setCustomPinDraft] = useState("");
+          const [rawTurnOpen, setRawTurnOpen] = useState(false);
+          const [rawTurnLoading, setRawTurnLoading] = useState(false);
+          const [rawTurnData, setRawTurnData] = useState(null);
+          const rawTurnCacheRef = useRef(new Map());
+          const [handoffOpts, setHandoffOpts] = useState({ includeSide: false, includeFiles: true, compact: false });
+          const [handoffDraft, setHandoffDraft] = useState("");
+          const [handoffEdited, setHandoffEdited] = useState(false);
 
           const [editingGoal, setEditingGoal] = useState(false);
           const [goalDraft, setGoalDraft] = useState("");
@@ -2653,12 +2838,16 @@
           const itemMatches = useCallback((it) => {
             if (it.kind === "compaction") {
               if (filter === "main" || filter === "side" || filter === "open") return false;
+              if (filter === "pinned") {
+                return Array.isArray(it.data?.missingPins) && it.data.missingPins.length > 0;
+              }
               if (!queryLower) return true;
               return String(it.data.summaryText || "").toLowerCase().includes(queryLower);
             }
             const n = it.data;
             if (filter === "main" && n.branch !== "main") return false;
             if (filter === "side" && n.branch !== "side") return false;
+            if (filter === "pinned" && !n.pinned) return false;
             if (filter === "open" && (!n.openIssues || n.openIssues.length === 0) && n.status === "done") return false;
             if (filter === "compact") return false;
             if (!queryLower) return true;
@@ -2858,6 +3047,113 @@
               showToast("更新失败：" + String(e?.message || e), "err");
             }
           }, [viewSid]);
+
+          // v0.4.0: Pinned Intent Anchor mutations
+          const mutatePin = useCallback(async (payload, okMsg) => {
+            if (!viewSid) return;
+            try {
+              const resp = await apiJson("/pin", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(Object.assign({ sessionId: viewSid }, payload)),
+              });
+              if (resp?.tree) {
+                setTree(putClientTreeCache(viewSid, resp.tree));
+                if (okMsg) showToast(okMsg, "ok");
+              }
+            } catch (e) {
+              showToast("更新锚点失败：" + String(e?.message || e), "err");
+            }
+          }, [viewSid]);
+
+          const toggleTurnPin = useCallback((turn, currentlyPinned, e) => {
+            if (e) e.stopPropagation();
+            mutatePin(
+              { action: "toggle-turn", turn },
+              currentlyPinned ? `已取消 T${turn} 原意锚点` : `已将 T${turn} 钉选为原意锚点（压缩审计将重点守护）`
+            );
+          }, [mutatePin]);
+
+          // v0.4.0: Lazy-load lossless verbatim turn content on demand
+          const selectedTurnNum = selectedItem && selectedItem.kind === "node" ? selectedItem.turn : null;
+          useEffect(() => {
+            setRawTurnOpen(false);
+            setRawTurnData(null);
+            setRawTurnLoading(false);
+          }, [viewSid, selectedTurnNum]);
+
+          const loadRawTurn = useCallback(async (turnNo) => {
+            if (!viewSid || !Number.isFinite(Number(turnNo))) return;
+            const cacheKey = `${viewSid}::${turnNo}`;
+            if (rawTurnCacheRef.current.has(cacheKey)) {
+              setRawTurnData(rawTurnCacheRef.current.get(cacheKey));
+              return;
+            }
+            setRawTurnLoading(true);
+            try {
+              const resp = await apiJson(`/turn-raw?sessionId=${encodeURIComponent(viewSid)}&turn=${encodeURIComponent(turnNo)}`);
+              if (resp?.raw) {
+                rawTurnCacheRef.current.set(cacheKey, resp.raw);
+                setRawTurnData(resp.raw);
+              }
+            } catch (e) {
+              showToast("读取本轮原文失败：" + String(e?.message || e), "err");
+            } finally {
+              setRawTurnLoading(false);
+            }
+          }, [viewSid]);
+
+          // Keep Handoff Pack preview in sync when tree or options change (unless user manually edited it)
+          const generatedHandoff = useMemo(() => formatHandoffPack(tree, handoffOpts), [tree, handoffOpts]);
+          useEffect(() => {
+            if (!handoffEdited) setHandoffDraft(generatedHandoff);
+          }, [generatedHandoff, handoffEdited]);
+          useEffect(() => {
+            setHandoffEdited(false);
+          }, [viewSid, handoffOpts]);
+
+          // v0.4.0: Keyboard shortcuts (`/` search, `[`/`]` step turns, `Esc` close modal -> drawer)
+          useEffect(() => {
+            const onKeyDown = (e) => {
+              const tag = String(e.target?.tagName || "").toLowerCase();
+              const isEditable = tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable;
+              if (e.key === "Escape") {
+                if (reportTab) {
+                  e.stopPropagation();
+                  setReportTab(null);
+                  return;
+                }
+                if (selectedItem) {
+                  e.stopPropagation();
+                  setSelectedItem(null);
+                  return;
+                }
+                return;
+              }
+              if (isEditable || e.ctrlKey || e.metaKey || e.altKey) return;
+              if (e.key === "/") {
+                if (searchInputRef.current) {
+                  e.preventDefault();
+                  searchInputRef.current.focus();
+                }
+                return;
+              }
+              if ((e.key === "[" || e.key === "]") && tree && Array.isArray(tree.nodes) && tree.nodes.length > 0) {
+                const matchedTurns = layout.items
+                  .filter((it) => it.kind === "node" && itemMatches(it))
+                  .map((it) => it.data.turn);
+                if (matchedTurns.length === 0) return;
+                e.preventDefault();
+                const curIdx = selectedItem?.kind === "node" ? matchedTurns.indexOf(selectedItem.turn) : -1;
+                const nextIdx = e.key === "]"
+                  ? (curIdx < 0 ? 0 : Math.min(matchedTurns.length - 1, curIdx + 1))
+                  : (curIdx < 0 ? matchedTurns.length - 1 : Math.max(0, curIdx - 1));
+                setSelectedItem({ kind: "node", turn: matchedTurns[nextIdx] });
+              }
+            };
+            window.addEventListener("keydown", onKeyDown);
+            return () => window.removeEventListener("keydown", onKeyDown);
+          }, [reportTab, selectedItem, tree, layout.items, itemMatches]);
 
           // Toggle node multi-select
           const toggleCheck = (turn, e) => {
@@ -3131,10 +3427,16 @@
                 ),
             h("button", {
               type: "button",
-              className: "dit-btn" + (reportTab && reportTab !== "errors" ? " active" : ""),
-              title: "打开本会话的项目总览、压缩保真度审查与提炼汇总报告",
-              onClick: () => setReportTab((prev) => (prev && prev !== "errors" ? null : "overview")),
+              className: "dit-btn" + (reportTab && reportTab !== "errors" && reportTab !== "handoff" ? " active" : ""),
+              title: "打开本会话的项目总览、上下文健康雷达、压缩保真度审查与提炼汇总报告",
+              onClick: () => setReportTab((prev) => (prev && prev !== "errors" && prev !== "handoff" ? null : "overview")),
             }, "📊 报告"),
+            h("button", {
+              type: "button",
+              className: "dit-btn" + (reportTab === "handoff" ? " active" : ""),
+              title: "生成高密度跨会话交接包（主线目标 + 原意锚点 + 里程碑 + 未决项 + 遗漏原意），一键无缝续跑新会话",
+              onClick: () => setReportTab((prev) => (prev === "handoff" ? null : "handoff")),
+            }, "📦 交接"),
             errorLogs.length > 0
               ? h("button", {
                   type: "button",
@@ -3330,6 +3632,14 @@
             h("span", { className: "dit-stat-pill", style: { color: stats.summaryCompactions ? "#fbbf24" : undefined } },
               `压缩 ${stats.summaryCompactions || 0}`
             ),
+            (tree?.pins?.length || 0) > 0
+              ? h("span", {
+                  className: "dit-stat-pill",
+                  style: { color: "#f59e0b", cursor: "pointer", border: "1px solid rgba(245,158,11,0.35)" },
+                  title: "点击只看已钉选的原意锚点",
+                  onClick: () => setFilter((f) => (f === "pinned" ? "all" : "pinned")),
+                }, `📌 锚点 ${tree.pins.length}`)
+              : null,
             stats.openIssuesCount > 0
               ? h("span", { className: "dit-stat-pill", style: { color: "#f87171" } }, `待解 ${stats.openIssuesCount}`)
               : null,
@@ -3345,6 +3655,7 @@
                 ["all", "全部"],
                 ["main", "主线"],
                 ["side", "支线"],
+                ["pinned", "📌 锚点"],
                 ["open", "待解决"],
                 ["compact", "压缩点"],
               ].map(([k, lbl]) => h("button", {
@@ -3354,10 +3665,11 @@
                 onClick: () => setFilter(k),
               }, lbl)),
               h("input", {
+                ref: searchInputRef,
                 className: "dit-input",
                 style: { width: 120 },
                 value: search,
-                placeholder: "搜索任务/摘要…",
+                placeholder: "搜索(/ 聚焦)…",
                 onChange: (e) => setSearch(e.target.value),
               })
             )
@@ -3470,9 +3782,11 @@
                             `${rangeText} · -${formatTokens(c.shadowedTokenCount)} tok`
                           ),
                           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5 } },
-                            lostCount > 0
-                              ? h("span", { style: { color: "var(--dit-danger-text, #fca5a5)", fontWeight: 600 } }, `⚠ ${lostCount} 项疑似遗漏`)
-                              : h("span", { style: { color: "var(--dsw-alias-label-secondary,#cbd5e1)" } }, "点开看摘要原文"),
+                            (c.missingPins && c.missingPins.length > 0)
+                              ? h("span", { style: { color: "#f87171", fontWeight: 700 } }, `📌 ${c.missingPins.length} 锚点疑漏`)
+                              : lostCount > 0
+                                ? h("span", { style: { color: "var(--dit-danger-text, #fca5a5)", fontWeight: 600 } }, `⚠ ${lostCount} 项疑似遗漏`)
+                                : h("span", { style: { color: "var(--dsw-alias-label-secondary,#cbd5e1)" } }, "点开看摘要原文"),
                             h("span", { style: { opacity: 0.7 } }, c.manual ? "手动" : "自动")
                           )
                         );
@@ -3483,10 +3797,16 @@
                       const isSel = selectedItem && selectedItem.kind === "node" && selectedItem.turn === n.turn;
                       const isChecked = Boolean(checkedTurns[n.turn]);
                       const openCount = Array.isArray(n.openIssues) ? n.openIssues.length : 0;
+                      const turnTok = Number(n.tokenUsage?.inputTokens || 0) + Number(n.tokenUsage?.outputTokens || 0);
+                      const footHint = openCount > 0
+                        ? `⚠ ${openCount} 待解`
+                        : turnTok > 0
+                          ? `${n.source === "llm" ? "✦ " : ""}${formatTokens(turnTok)}${n.toolsCount > 0 ? ` · ${n.toolsCount}工具` : ""}`
+                          : (n.source === "llm" ? "子代理已析" : "快速预解析");
 
                       return h("div", {
                         key: it.id,
-                        className: "dit-node dit-branch-" + n.branch + (isSel ? " active" : "") + (isChecked ? " checked" : "") + (!matched ? " dimmed" : ""),
+                        className: "dit-node dit-branch-" + n.branch + (n.pinned ? " pinned" : "") + (isSel ? " active" : "") + (isChecked ? " checked" : "") + (!matched ? " dimmed" : ""),
                         style: { left: it.x, top: it.y, width: it.w, height: it.h },
                         onClick: () => setSelectedItem({ kind: "node", turn: n.turn }),
                       },
@@ -3505,6 +3825,12 @@
                               ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8aa5ff)" }
                               : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" },
                           }, n.branch === "main" ? `主线 ${n.relevance}%` : `支线·${(n.branchTopic || "").slice(0, 6)}`),
+                          h("button", {
+                            type: "button",
+                            className: "dit-pin-btn" + (n.pinned ? " on" : ""),
+                            title: n.pinned ? "已钉选为原意锚点（点击取消）" : "钉选为原意锚点（压缩审计重点守护）",
+                            onClick: (e) => toggleTurnPin(n.turn, Boolean(n.pinned), e),
+                          }, "📌"),
                           h("span", {
                             className: "dit-badge",
                             style: { marginLeft: "auto", background: stMeta.bg, color: stMeta.color },
@@ -3516,7 +3842,7 @@
                         ),
                         h("div", { className: "dit-node-foot" },
                           h("span", { style: { fontSize: 10.5, color: openCount > 0 ? "#fbbf24" : "var(--dsw-alias-label-secondary,#8d97ab)" } },
-                            openCount > 0 ? `⚠ ${openCount} 待解` : (n.source === "llm" ? "子代理已析" : "快速预解析")
+                            footHint
                           ),
                           h("button", {
                             type: "button",
@@ -3602,6 +3928,12 @@
                   onChange: (e) => toggleCheck(n.turn, e),
                 }),
                 h("span", { className: "dit-turn-tag", style: { width: 36, flexShrink: 0 } }, `T${n.turn}`),
+                h("button", {
+                  type: "button",
+                  className: "dit-pin-btn" + (n.pinned ? " on" : ""),
+                  title: n.pinned ? "已钉选为原意锚点（点击取消）" : "钉选为原意锚点",
+                  onClick: (e) => toggleTurnPin(n.turn, Boolean(n.pinned), e),
+                }, "📌"),
                 h("span", {
                   className: "dit-badge",
                   style: Object.assign({ flexShrink: 0 }, n.branch === "main"
@@ -3648,8 +3980,14 @@
               h("div", { className: "dit-drawer-body" },
                 h("div", { style: { fontWeight: 700, fontSize: 13.5, lineHeight: 1.35 } }, n.title),
 
-                // Quick mainline/side toggle & status selector
+                // Quick mainline/side toggle, pin anchor toggle & status selector
                 h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn" + (n.pinned ? " warn" : ""),
+                    title: "钉选后该轮将成为「防遗忘原意锚点」，每次上下文压缩审计与跨会话交接包都会重点核查",
+                    onClick: (e) => toggleTurnPin(n.turn, Boolean(n.pinned), e),
+                  }, n.pinned ? "📌 已钉锚点" : "📌 设为锚点"),
                   h("button", {
                     type: "button",
                     className: "dit-btn" + (n.branch === "main" ? " active" : ""),
@@ -3713,7 +4051,76 @@
                       h("div", { className: "dit-section-label" }, "涉及文件"),
                       h("div", { className: "dit-box", style: { fontSize: 11 } }, n.touchedFiles.join("\n"))
                     )
-                  : null
+                  : null,
+
+                // v0.4.0: Lossless Verbatim Turn Peek (on-demand read from hot-cached session log)
+                h("div", { className: "dit-section" },
+                  h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } },
+                    h("span", { className: "dit-section-label" }, "📜 本轮无损原文（逐字原话 & 工具轨迹）"),
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn",
+                      style: { padding: "1px 7px", fontSize: 10.5 },
+                      onClick: () => {
+                        const next = !rawTurnOpen;
+                        setRawTurnOpen(next);
+                        if (next && !rawTurnData) loadRawTurn(n.turn);
+                      },
+                    }, rawTurnOpen ? "收起原文" : "展开查看原文")
+                  ),
+                  rawTurnOpen
+                    ? rawTurnLoading
+                      ? h("div", { className: "dit-box", style: { opacity: 0.75 } }, "正在从会话日志提取本轮无损原文…")
+                      : rawTurnData
+                        ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+                            h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 11, opacity: 0.8 } },
+                              h("span", null, `模型：${rawTurnData.model || "—"}`),
+                              h("span", null, `输入 ${formatTokens(rawTurnData.usage?.inputTokens)} / 输出 ${formatTokens(rawTurnData.usage?.outputTokens)}`),
+                              rawTurnData.usage?.cacheReadTokens > 0
+                                ? h("span", null, `缓存 ${formatTokens(rawTurnData.usage.cacheReadTokens)}`)
+                                : null,
+                              rawTurnData.userPrompts?.length > 0
+                                ? h("button", {
+                                    type: "button",
+                                    className: "dit-mini-quote",
+                                    style: { marginLeft: "auto" },
+                                    onClick: () => {
+                                      const fullUser = rawTurnData.userPrompts.map((p) => p.text).join("\n\n");
+                                      releaseToCurrentSession(`【Turn #${n.turn} 用户逐字原话】\n${fullUser}`, `T${n.turn} 原始原话`, "quote");
+                                    },
+                                  }, "引用用户原话")
+                                : null
+                            ),
+                            rawTurnData.userPrompts?.length > 0
+                              ? h("pre", { className: "dit-raw-pre" },
+                                  rawTurnData.userPrompts.map((p, idx) => (rawTurnData.userPrompts.length > 1 ? `[输入 #${idx + 1}]\n` : "") + p.text).join("\n\n---\n\n")
+                                )
+                              : h("div", { className: "dit-box", style: { opacity: 0.7 } }, "本轮无显式人类输入文本"),
+                            rawTurnData.todos?.length > 0
+                              ? h("div", { className: "dit-box", style: { fontSize: 11 } },
+                                  "📋 本轮 Todo 快照：\n" + rawTurnData.todos.map((td) => `${td.status === "completed" || td.status === "done" ? "✅" : "⬜"} ${td.content}`).join("\n")
+                                )
+                              : null,
+                            rawTurnData.tools?.length > 0
+                              ? h("details", null,
+                                  h("summary", { style: { cursor: "pointer", fontSize: 11, opacity: 0.85 } }, `🔧 工具调用轨迹 (${rawTurnData.tools.length} 次${rawTurnData.toolErrors?.length ? `，报错 ${rawTurnData.toolErrors.length}` : ""})`),
+                                  h("pre", { className: "dit-raw-pre", style: { marginTop: 4 } },
+                                    rawTurnData.tools.map((tl, idx) => `${idx + 1}. ${tl.ptc ? "[PTC] " : ""}${tl.name}${tl.target ? `(${tl.target})` : ""}`).join("\n")
+                                  )
+                                )
+                              : null,
+                            rawTurnData.assistantTexts?.length > 0
+                              ? h("details", null,
+                                  h("summary", { style: { cursor: "pointer", fontSize: 11, opacity: 0.85 } }, `💬 助手完整回复 (${rawTurnData.assistantTexts.length} 段)`),
+                                  h("pre", { className: "dit-raw-pre", style: { marginTop: 4 } },
+                                    rawTurnData.assistantTexts.map((a) => a.text).join("\n\n---\n\n")
+                                  )
+                                )
+                              : null
+                          )
+                        : h("div", { className: "dit-box", style: { opacity: 0.7 } }, "暂无原文数据")
+                    : null
+                )
               ),
               h("div", { className: "dit-drawer-foot" },
                 h("button", {
@@ -3761,6 +4168,31 @@
                   `回收 Token：约 ${formatTokens(c.shadowedTokenCount)} tokens\n` +
                   `摘要模型：${c.provider && c.model ? `${c.provider}/${c.model}` : "未记录"}`
                 ),
+
+                c.missingPins && c.missingPins.length > 0
+                  ? h("div", { className: "dit-section" },
+                      h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } },
+                        h("span", { className: "dit-section-label", style: { color: "#f87171" } }, `📌 锚点防遗忘告警 (${c.missingPins.length} 条锚点未见于此摘要)`),
+                        h("button", {
+                          type: "button",
+                          className: "dit-mini-quote",
+                          onClick: () => releaseToCurrentSession(
+                            `【原意锚点防遗忘召回 · 压缩 #${c.summaryIndex || c.index}】以下已钉选硬约束在压缩摘要中覆盖率过低，请务必重新锚定：\n` +
+                            c.missingPins.map((mp) => `- ${mp.turn ? `[T${mp.turn}] ` : "[全局约束] "}${mp.text}`).join("\n"),
+                            `召回 ${c.missingPins.length} 条缺失锚点`,
+                            "quote"
+                          ),
+                        }, "一键召回缺失锚点")
+                      ),
+                      c.missingPins.map((mp, idx) => h("div", { key: mp.id || idx, className: "dit-lost-row" },
+                        h("div", null,
+                          h("strong", { style: { color: "#f59e0b" } }, mp.turn ? `📌 [T${mp.turn}] ` : "📌 [全局约束] "),
+                          mp.text,
+                          h("span", { style: { marginLeft: 6, fontSize: 10.5, opacity: 0.75 } }, `(摘要匹配 ${mp.coverage}%)`)
+                        )
+                      ))
+                    )
+                  : null,
 
                 audit
                   ? h(react.Fragment, null,
@@ -3916,35 +4348,149 @@
             }
 
             let tabBody = null;
+            const ctxHealth = tree?.contextHealth || {};
+            const allPins = Array.isArray(tree?.pins) ? tree.pins : [];
+            const allMissingPins = [];
+            for (const c of summaryComps) {
+              for (const mp of (c.missingPins || [])) {
+                allMissingPins.push(Object.assign({ compIdx: c.summaryIndex || c.index }, mp));
+              }
+            }
+
             if (reportTab === "overview") {
+              // Build crisp zero-dependency SVG Context Sawtooth & Compaction Radar chart
+              const series = Array.isArray(ctxHealth.turnSeries) ? ctxHealth.turnSeries : [];
+              const maxTok = series.reduce((m, s) => Math.max(m, Number(s.inputTokens || 0)), 1);
+              const svgW = 680;
+              const svgH = 112;
+              const plotL = 8;
+              const plotR = svgW - 8;
+              const plotT = 18;
+              const plotB = svgH - 18;
+              const plotW = plotR - plotL;
+              const plotH = plotB - plotT;
+              const barSlot = series.length > 0 ? plotW / series.length : plotW;
+              const barW = Math.max(2, Math.min(14, barSlot - 1.5));
+              const compByAfterTurn = new Map();
+              for (const c of summaryComps) {
+                const k = Number(c.afterTurn || 0);
+                if (!compByAfterTurn.has(k)) compByAfterTurn.set(k, []);
+                compByAfterTurn.get(k).push(c);
+              }
+
               tabBody = h(react.Fragment, null,
                 h("div", { className: "dit-kpi-grid" },
                   h("div", { className: "dit-kpi-card" },
                     h("span", { className: "dit-kpi-val" }, String(allNodes.length)),
-                    h("span", { className: "dit-kpi-lbl" }, `总轮次（主线 ${mainNodes.length} / 支线 ${sideNodes.length}）`)
+                    h("span", { className: "dit-kpi-lbl" }, `总轮次（主线 ${mainNodes.length} · 专注度 ${ctxHealth.mainlineRatio ?? 100}%）`)
                   ),
                   h("div", { className: "dit-kpi-card" },
                     h("span", { className: "dit-kpi-val", style: { color: "var(--dit-accent-text, #8bb0ff)" } },
-                      allNodes.length > 0 ? Math.round((llmNodes.length / allNodes.length) * 100) + "%" : "0%"
+                      formatTokens(ctxHealth.totalInputTokens || 0)
                     ),
-                    h("span", { className: "dit-kpi-lbl" }, `深度提炼覆盖 (${llmNodes.length}/${allNodes.length})`)
+                    h("span", { className: "dit-kpi-lbl" }, `累计输入 Token（缓存命中 ${ctxHealth.cacheHitRate || 0}%）`)
                   ),
                   h("div", { className: "dit-kpi-card" },
                     h("span", { className: "dit-kpi-val", style: { color: "var(--dit-warn-text, #fbbf24)" } }, String(summaryComps.length)),
-                    h("span", { className: "dit-kpi-lbl" }, `压缩次数（已审计 ${auditedComps.length}）`)
+                    h("span", { className: "dit-kpi-lbl" }, `压缩次数（回收 ${formatTokens(ctxHealth.shadowedTokensTotal || 0)} tok）`)
                   ),
                   h("div", { className: "dit-kpi-card" },
                     h("span", {
                       className: "dit-kpi-val",
                       style: { color: avgFidelity === null ? "inherit" : avgFidelity >= 80 ? "var(--dit-ok-text, #34d399)" : "var(--dit-danger-text, #fca5a5)" },
                     }, avgFidelity === null ? "—" : avgFidelity + "%"),
-                    h("span", { className: "dit-kpi-lbl" }, "平均压缩保真度")
+                    h("span", { className: "dit-kpi-lbl" }, `平均压缩保真度 (${auditedComps.length}/${summaryComps.length}已审)`)
+                  ),
+                  h("div", { className: "dit-kpi-card" },
+                    h("span", { className: "dit-kpi-val", style: { color: allPins.length > 0 ? "#f59e0b" : "inherit" } }, String(allPins.length)),
+                    h("span", { className: "dit-kpi-lbl" }, `原意锚点（工具 ${ctxHealth.totalTools || 0} / 报错 ${ctxHealth.toolErrorCount || 0}）`)
                   ),
                   h("div", { className: "dit-kpi-card" },
                     h("span", { className: "dit-kpi-val", style: { color: allOpenItems.length > 0 ? "var(--dit-danger-text, #fca5a5)" : "var(--dit-ok-text, #34d399)" } }, String(allOpenItems.length)),
                     h("span", { className: "dit-kpi-lbl" }, "全会话待解 / 未决项")
                   )
                 ),
+
+                // Context Health Sawtooth & Compaction Radar Chart
+                series.length > 0
+                  ? h("div", { className: "dit-chart-card" },
+                      h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
+                        h("span", { className: "dit-section-label" }, "📈 上下文水位锯齿与压缩保真度雷达（点击柱条直达对应轮次）"),
+                        h("span", { style: { fontSize: 11, opacity: 0.78 } },
+                          `单轮峰值 ${formatTokens(ctxHealth.peakTurnInputTokens || 0)} tok · 深度提炼 ${llmNodes.length}/${allNodes.length}`
+                        )
+                      ),
+                      h("svg", {
+                        viewBox: `0 0 ${svgW} ${svgH}`,
+                        preserveAspectRatio: "none",
+                        style: { width: "100%", height: 112, display: "block" },
+                      },
+                        h("line", { x1: plotL, y1: plotB, x2: plotR, y2: plotB, stroke: "rgba(148,163,184,0.28)", strokeWidth: 1 }),
+                        series.map((pt, idx) => {
+                          const cx = plotL + idx * barSlot + (barSlot - barW) / 2;
+                          const hRatio = maxTok > 0 ? Number(pt.inputTokens || 0) / maxTok : 0;
+                          const bh = Math.max(3, Math.round(hRatio * plotH));
+                          const by = plotB - bh;
+                          const nodeRef = allNodes.find((x) => x.turn === pt.turn);
+                          const fill = nodeRef?.pinned
+                            ? "#f59e0b"
+                            : pt.errors > 0
+                              ? "#ef4444"
+                              : nodeRef?.branch === "side"
+                                ? "#8b5cf6"
+                                : "#4d6bfe";
+                          const compsHere = compByAfterTurn.get(pt.turn) || [];
+                          return h("g", { key: "bar-" + pt.turn },
+                            h("rect", {
+                              x: cx,
+                              y: by,
+                              width: barW,
+                              height: bh,
+                              rx: 1.5,
+                              fill,
+                              fillOpacity: 0.85,
+                              style: { cursor: "pointer" },
+                              onClick: () => { setReportTab(null); setSelectedItem({ kind: "node", turn: pt.turn }); },
+                            }),
+                            compsHere.map((cp, ci) => {
+                              const lx = Math.min(plotR - 2, cx + barW + 1 + ci * 4);
+                              const fid = cp.audit ? cp.audit.fidelityScore : null;
+                              const cCol = fid === null ? "#f59e0b" : fid >= 80 ? "#10b981" : "#ef4444";
+                              return h("g", { key: cp.compactionId },
+                                h("line", {
+                                  x1: lx,
+                                  y1: plotT - 4,
+                                  x2: lx,
+                                  y2: plotB,
+                                  stroke: cCol,
+                                  strokeWidth: 1.5,
+                                  strokeDasharray: "3 2",
+                                }),
+                                h("text", {
+                                  x: Math.min(plotR - 20, Math.max(plotL + 16, lx)),
+                                  y: 11,
+                                  fill: cCol,
+                                  fontSize: 9.5,
+                                  fontWeight: 700,
+                                  textAnchor: "middle",
+                                }, fid !== null ? `#${cp.summaryIndex || cp.index} ${fid}%` : `⚡#${cp.summaryIndex || cp.index}`)
+                              );
+                            })
+                          );
+                        }),
+                        h("text", { x: plotL, y: svgH - 3, fill: "rgba(148,163,184,0.72)", fontSize: 9.5 }, `T${series[0].turn}`),
+                        h("text", { x: plotR, y: svgH - 3, fill: "rgba(148,163,184,0.72)", fontSize: 9.5, textAnchor: "end" }, `T${series[series.length - 1].turn}`)
+                      ),
+                      h("div", { style: { display: "flex", gap: 12, flexWrap: "wrap", fontSize: 10.5, opacity: 0.82 } },
+                        h("span", null, "🟦 主线轮次"),
+                        h("span", null, "🟪 支线轮次"),
+                        h("span", null, "🟨 原意锚点"),
+                        h("span", null, "🟥 含工具报错"),
+                        h("span", null, "┆ 虚线 = 上下文压缩点与保真度")
+                      )
+                    )
+                  : null,
+
                 h("div", { className: "dit-section" },
                   h("div", { className: "dit-section-label" }, "项目核心主线目标"),
                   h("div", { className: "dit-box", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
@@ -3958,6 +4504,79 @@
                       : null
                   )
                 ),
+
+                // v0.4.0: Pinned Intent Anchors Manager (custom rules + pinned turns)
+                h("div", { className: "dit-section" },
+                  h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
+                    h("span", { className: "dit-section-label" }, `📌 原意锚点 / 防遗忘硬约束 (${allPins.length})`),
+                    allPins.length > 0
+                      ? h("button", {
+                          type: "button",
+                          className: "dit-mini-quote",
+                          onClick: () => releaseToCurrentSession(
+                            `【原意锚点硬约束清单 (${allPins.length} 项)】请务必遵守以下不可遗忘约定：\n` +
+                            allPins.map((p) => `- ${p.turn !== null && p.turn !== undefined ? `[T${p.turn}] ` : "[全局] "}${p.text}`).join("\n"),
+                            `📌 原意锚点 (${allPins.length})`,
+                            "quote"
+                          ),
+                        }, "一键引用全部锚点")
+                      : null
+                  ),
+                  h("div", { style: { display: "flex", gap: 6 } },
+                    h("input", {
+                      className: "dit-input",
+                      style: { flex: 1 },
+                      value: customPinDraft,
+                      placeholder: "手动添加全局防遗忘硬约束（如：不改数据库结构 / 零外部依赖 / 保持 API 兼容）…",
+                      onChange: (e) => setCustomPinDraft(e.target.value),
+                      onKeyDown: (e) => {
+                        if (e.key === "Enter" && customPinDraft.trim()) {
+                          const txt = customPinDraft.trim();
+                          setCustomPinDraft("");
+                          mutatePin({ action: "add", text: txt }, "已添加全局原意锚点");
+                        }
+                      },
+                    }),
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn warn",
+                      disabled: !customPinDraft.trim(),
+                      onClick: () => {
+                        if (!customPinDraft.trim()) return;
+                        const txt = customPinDraft.trim();
+                        setCustomPinDraft("");
+                        mutatePin({ action: "add", text: txt }, "已添加全局原意锚点");
+                      },
+                    }, "+ 添加锚点")
+                  ),
+                  allPins.length === 0
+                    ? h("div", { className: "dit-box", style: { opacity: 0.72, fontSize: 11.5 } }, "尚未钉选任何原意锚点。可在节点卡片点 📌 或在上方输入全局约束；每次压缩审计都会自动核查这些锚点是否遗漏。")
+                    : allPins.map((p) =>
+                        h("div", { key: p.id, className: "dit-issue-row", style: { borderColor: "rgba(245,158,11,0.42)", background: "rgba(245,158,11,0.1)" } },
+                          h("span", null,
+                            h("strong", {
+                              style: { color: "#f59e0b", cursor: p.turn ? "pointer" : "default" },
+                              onClick: p.turn ? () => { setReportTab(null); setSelectedItem({ kind: "node", turn: p.turn }); } : undefined,
+                            }, p.turn !== null && p.turn !== undefined ? `📌 [T${p.turn}] ` : "📌 [全局] "),
+                            p.text
+                          ),
+                          h("div", { style: { display: "inline-flex", gap: 4, flexShrink: 0 } },
+                            h("button", {
+                              type: "button",
+                              className: "dit-mini-quote",
+                              onClick: () => releaseToCurrentSession(`【原意锚点】${p.text}`, p.turn ? `📌 T${p.turn} 锚点` : "📌 全局锚点", "quote"),
+                            }, "引用"),
+                            h("button", {
+                              type: "button",
+                              className: "dit-btn",
+                              style: { padding: "1px 6px", fontSize: 10.5 },
+                              onClick: () => mutatePin({ action: "remove", pinId: p.id }, "已移除原意锚点"),
+                            }, "✕")
+                          )
+                        )
+                      )
+                ),
+
                 sideTopicGroups.size > 0
                   ? h("div", { className: "dit-section" },
                       h("div", { className: "dit-section-label" }, `支线主题分布 (${sideTopicGroups.size} 类)`),
@@ -4002,6 +4621,18 @@
                     disabled: analysisStatus.running || summaryComps.length === 0,
                     onClick: () => triggerAnalyze("compactions"),
                   }, `审计全部压缩点 (${summaryComps.length})`),
+                  allMissingPins.length > 0
+                    ? h("button", {
+                        type: "button",
+                        className: "dit-btn danger",
+                        onClick: () => releaseToCurrentSession(
+                          `【原意锚点守卫 · 批量召回缺失锚点 (${allMissingPins.length} 项)】\n` +
+                          allMissingPins.map((mp) => `- [压缩#${mp.compIdx}${mp.turn ? ` / T${mp.turn}` : ""}] ${mp.text}`).join("\n"),
+                          `📌 召回 ${allMissingPins.length} 项缺失锚点`,
+                          "quote"
+                        ),
+                      }, `📌 一键召回缺失锚点 (${allMissingPins.length})`)
+                    : null,
                   highLost.length > 0
                     ? h("button", {
                         type: "button",
@@ -4088,6 +4719,70 @@
                       )
                     )
                   : null
+              );
+            } else if (reportTab === "handoff") {
+              const charLen = handoffDraft.length;
+              const estTok = Math.max(1, Math.round(charLen / 2.2));
+              tabBody = h(react.Fragment, null,
+                h("div", { className: "dit-box", style: { fontSize: 11.5, lineHeight: 1.5 } },
+                  "💡 长会话上下文满载或多次压缩变钝时，可切到新会话（或在当前会话顶部切换来源），一键把下方结构化交接包以引用块/提示词注入，实现零失真接力续跑。"
+                ),
+                h("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 11.5 } },
+                  h("label", { style: { display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" } },
+                    h("input", {
+                      type: "checkbox",
+                      checked: Boolean(handoffOpts.includeFiles),
+                      onChange: (e) => setHandoffOpts((prev) => Object.assign({}, prev, { includeFiles: e.target.checked })),
+                    }),
+                    "含涉及文件索引"
+                  ),
+                  h("label", { style: { display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" } },
+                    h("input", {
+                      type: "checkbox",
+                      checked: Boolean(handoffOpts.includeSide),
+                      onChange: (e) => setHandoffOpts((prev) => Object.assign({}, prev, { includeSide: e.target.checked })),
+                    }),
+                    "含支线摘要"
+                  ),
+                  h("label", { style: { display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" } },
+                    h("input", {
+                      type: "checkbox",
+                      checked: Boolean(handoffOpts.compact),
+                      onChange: (e) => setHandoffOpts((prev) => Object.assign({}, prev, { compact: e.target.checked })),
+                    }),
+                    "精简模式"
+                  ),
+                  h("span", { className: "dit-stat-pill", style: { marginLeft: "auto" } }, `${charLen} 字 · 约 ~${formatTokens(estTok)} tok`),
+                  handoffEdited
+                    ? h("button", {
+                        type: "button",
+                        className: "dit-btn",
+                        onClick: () => { setHandoffEdited(false); setHandoffDraft(generatedHandoff); },
+                      }, "重置自动生成")
+                    : null
+                ),
+                h("textarea", {
+                  className: "dit-handoff-area",
+                  value: handoffDraft,
+                  onChange: (e) => { setHandoffEdited(true); setHandoffDraft(e.target.value); },
+                }),
+                h("div", { style: { display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" } },
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn primary",
+                    onClick: () => releaseToCurrentSession(handoffDraft, `📦 交接包 · ${(tree?.title || "会话").slice(0, 24)}`, "quote"),
+                  }, "引用块插入当前会话"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn",
+                    onClick: () => releaseToCurrentSession(handoffDraft, "", "draft"),
+                  }, "写入输入框"),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn",
+                    onClick: () => releaseToCurrentSession(handoffDraft, "", "copy"),
+                  }, "复制交接 Prompt")
+                )
               );
             } else if (reportTab === "extraction") {
               const pendingCount = Math.max(0, allNodes.length - llmNodes.length);
@@ -4185,6 +4880,7 @@
                   h("strong", { style: { fontSize: 13 } }, "📊 审查与项目报告"),
                   h("button", { type: "button", className: "dit-btn" + (reportTab === "overview" ? " active" : ""), onClick: () => setReportTab("overview") }, "📋 项目总览"),
                   h("button", { type: "button", className: "dit-btn" + (reportTab === "compactions" ? " active" : ""), onClick: () => setReportTab("compactions") }, `⚡ 压缩审查 (${summaryComps.length})`),
+                  h("button", { type: "button", className: "dit-btn" + (reportTab === "handoff" ? " active" : ""), onClick: () => setReportTab("handoff") }, "📦 交接包"),
                   h("button", { type: "button", className: "dit-btn" + (reportTab === "extraction" ? " active" : ""), onClick: () => setReportTab("extraction") }, `✨ 提炼明细 (${llmNodes.length}/${allNodes.length})`),
                   h("button", {
                     type: "button",
@@ -4737,7 +5433,7 @@
         exports.name = PLUGIN_ID;
         exports.inject = ["slots"];
         exports.apply = apply;
-        exports.__test = { computeWorkflowLayout, formatNodeRecall, formatBatchRecall, reclassifyHeuristicTreeIfNeeded, detectSurfaceInfo, SessionTreeWorkspace, StandalonePopoutApp, CSS };
+        exports.__test = { computeWorkflowLayout, formatNodeRecall, formatBatchRecall, formatHandoffPack, reclassifyHeuristicTreeIfNeeded, detectSurfaceInfo, SessionTreeWorkspace, StandalonePopoutApp, CSS };
         return module.exports;
       },
     });
