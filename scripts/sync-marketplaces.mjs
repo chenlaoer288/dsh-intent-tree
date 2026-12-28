@@ -309,7 +309,6 @@ async function syncBlueWhaleHarness() {
   const created = await gh("POST", `/repos/${upstreamOwner}/${upstreamRepo}/issues`, {
     title: `收录请求：${OWNER}/${REPO}`,
     body,
-    labels: ["catalog-intake"],
   });
   if (created.ok) {
     return {
