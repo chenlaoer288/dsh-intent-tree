@@ -93,7 +93,7 @@ function detectDshVersion(profileDir) {
     const out = String(r.stdout || "").trim().split(/\s+/).pop();
     if (out && /^\d+\.\d+\.\d+/.test(out)) return out;
   } catch { /* ignore */ }
-  return pkgMeta.dshTarget || "0.3.0-rc.4";
+  return pkgMeta.dshTarget || "0.4.0-rc.1";
 }
 
 function copyDirClean(src, dst) {

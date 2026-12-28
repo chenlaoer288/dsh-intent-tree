@@ -12,7 +12,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-f59e0b.svg)](#)
 
 </div>
@@ -42,10 +42,11 @@
   * 直接读取 DSH `dsh-session` 不可变事件流中的 `compaction/summary` 事件，在主干对应位置嵌入 **`⚡ 压缩 #N`** 关卡节点。
   * **📌 原意锚点守护（v0.4.0 新增）**：在任意节点卡片点 **`📌`** 或在报告中心手动添加全局硬约束；每次压缩自动零成本检测锚点是否被摘要覆盖（遗漏即亮起 `📌 N 锚点疑漏` 告警并可一键召回），旁路 LLM 深度审计也会将所有锚点作为最高优先级核查清单。
   * 点开即可查看**覆盖轮次区间、回收 Token、摘要模型与完整压缩摘要原文**；点击**「审计压缩」**让旁路模型逐条比对原始用户要求与压缩摘要，标出**保真度评分、遗漏的硬约束、原意偏差警告**，每条遗漏项均可**一键召回释放回当前对话**。
-* **📦 一键跨会话交接包 + 📈 上下文健康雷达 + 🔍 无损原文透视（v0.4.0 新增）**：
-  * **📦 跨会话交接包（Handoff Pack）**：当百轮老会话上下文满载变钝时，顶栏点 **`📦 交接`** 一键生成结构化交接提示词（主线目标 + 原意锚点 + 关键里程碑 + 未决项 + 高危遗漏原意 + 核心文件索引），支持实时编辑裁剪并一键引用到新会话实现零失真接力。
+* **📦 一键跨会话交接包（支持回读握手）+ 📈 上下文健康雷达 + 🔍 无损原文透视 + 🌿 官方任务树融合（v0.4.0 / v0.5.0）**：
+  * **📦 跨会话交接包（Handoff Pack + 回读握手协议）**：当百轮老会话上下文满载变钝时，顶栏点 **`📦 交接`** 一键生成结构化交接提示词（主线目标 `G-01` + 原意锚点 `C-xx` + 官方任务树进度 + 关键里程碑 + 未决缺口 `Q-xx` + 高危遗漏原意 + 核心文件索引），默认支持**回读握手协议**（要求新会话 AI 先复述确认并声明 `READY` 再开工），一键引用到新会话实现零失真接力。
+  * **🌿 融合 DSH 官方任务树 & 分段进度条**：自动解析 DSH `0.4.0` 官方 `@deepseek-ai/dsh-timeline` 的 `timeline_tree` / `timeline_tasks` 工具进度，子栏内置官方同款**多色分段进度条 + 会话累计耗时**，并支持 **`🎯 跳至轨迹`** 一键定位官方轨迹视图、**`✏️ 编辑`** 原地修改节点与 **`.intent-tree.json` 快照导出/导入**。
   * **📈 上下文健康度与压缩锯齿雷达**：报告中心内置纯 SVG 零依赖**上下文水位锯齿图**，直观呈现每轮 Token 增长、缓存命中率、工具报错、主线专注度与每次压缩点保真度趋势（点击柱条直达对应轮次）。
-  * **🔍 无损原文按需透视**：节点详情抽屉新增可展开的 **`📜 本轮无损原文`** 面板，0ms 从热缓存提取用户逐字原话、Todo 快照、工具/PTC 轨迹与助手完整回复，支持一键「引用用户原话」。
+  * **🔍 无损原文按需透视**：节点详情抽屉新增可展开的 **`📜 本轮无损原文`** 面板，0ms 从热缓存提取用户逐字原话、Todo 快照、工具/PTC 轨迹与助手完整回复，支持一键「引用用户原话」与单条工具调用「🎯 轨迹」定位。
 * **📊 统一审查报告中心（5 标签页）& 持久化报错日志**：
   * 顶栏点击 **`📊 报告`** 一键打开五标签汇总视图：**项目总览与健康雷达**、**压缩审查报告**（全压缩点保真度进度条、缺失锚点 & 高危遗漏批量召回）、**跨会话交接包**、**提炼进度明细**、以及**持久化报错日志**（`$DSH_HOME/data/dsh-intent-tree/errors.json`），支持一键导出完整 **Markdown 审查报告**。
   * 内置五层 JSON 容错/截断自愈 + 自动重试机制；支持 `/` 聚焦搜索、`[` / `]` 步进切轮与 `Esc` 分层关闭。
@@ -99,7 +100,8 @@
 | **macOS（Apple Silicon / Intel，Desktop & Web）** | ✅ 完整支持 | 自动避让 macOS 左上角红绿灯标题栏（`42px`），自动切换 `⌥⇧T` 与 `⌘ + 滚轮` 缩放，安装脚本使用 POSIX Symlink |
 | **Linux（Desktop & Web）** | ✅ 完整支持 | POSIX 路径与 Symlink 完整适配 |
 | **深色主题 & 浅色主题** | ✅ 自动跟随 | 复用 DSH 原生 `--dsw-alias-*` 变量并自动识别亮/暗模式调整高亮文字对比度 |
-| **DeepSeek Harness `0.3.0-rc.4`** | ✅ 原生适配 | 完整适配 Node `24.22.3` / React 19、`webServer.auth` + `connection.admit()`、`sessionData`、`insertQuote(text, summary)`、`tool/ptc-dispatch`、`todo/write`、`session/title` 与结构化错误码，原生通过兼容性校验 |
+| **DeepSeek Harness `0.4.0-rc.1`** | ✅ 原生适配 | 完整适配 Cordis `4.3.0` / Node `24.22.3` / React 19、可选接入 `ctx.auxiliaryModel` 辅助模型、`timeline_tree`/`timeline_tasks` 官方任务树同步与 `inspectCall` 轨迹直达跳转，`engines.dsh` 放宽至 `<0.5.0-0` |
+| **DeepSeek Harness `0.3.0-rc.x`** | ✅ 完整验证 | 完整适配 `webServer.auth` + `connection.admit()`、`sessionData`、`insertQuote(text, summary)`、`tool/ptc-dispatch`、`todo/write`、`session/title` 与结构化错误码 |
 | **DeepSeek Harness `0.2.2-rc.x`** | ✅ 完整验证 | 完整验证 `sessionQuery`、`sessionPersistence`、`llm.stream`、`conversation.input.insertQuote`、`shell.overlay` |
 | **DeepSeek Harness `0.2.0` / `0.2.1`** | ✅ 兼容兜底 | 四级会话读取兜底（`sessionQuery` → `sessions` → `sessionData` → `sessionPersistence`）、四级输入框注入兜底（`inputActions` → `input.for` → `input.shell` → DOM/剪贴板） |
 

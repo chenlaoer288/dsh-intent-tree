@@ -16,7 +16,7 @@ import {
   computeContextHealth,
 } from "../lib/extractor.js";
 import { IntentTreeStore } from "../lib/store.js";
-import { extractJsonPayload, resolveSidecarModel, resolveValidReasoningEffort } from "../lib/analyzer.js";
+import { extractJsonPayload, resolveSidecarModel, resolveValidReasoningEffort, callSidecarJson } from "../lib/analyzer.js";
 import { createIntentTreeRuntime, createRouteAuthPolicy, createGuard } from "../lib/index.js";
 
 function makeSyntheticSessionEvents(cwd = "/Users/dev/auth-service") {
@@ -721,11 +721,11 @@ test("DSH 0.3.0-rc.2 compatibility: webServer auth policy, connection.admit guar
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
 
-  // 4. package.json declares engines.dsh & 0.3.0-rc.4 target
+  // 4. package.json declares engines.dsh & 0.4.0-rc.1 target
   const pkg = JSON.parse(await fsp.readFile(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.dshTarget, "0.3.0-rc.4");
-  assert.ok(Array.isArray(pkg.dshTargets) && pkg.dshTargets.includes("0.3.0-rc.4") && pkg.dshTargets.includes("0.3.0-rc.2"));
-  assert.ok(pkg.engines && typeof pkg.engines.dsh === "string" && pkg.engines.dsh.includes("0.2.0-rc.2"));
+  assert.equal(pkg.dshTarget, "0.4.0-rc.1");
+  assert.ok(Array.isArray(pkg.dshTargets) && pkg.dshTargets.includes("0.4.0-rc.1") && pkg.dshTargets.includes("0.3.0-rc.4"));
+  assert.ok(pkg.engines && typeof pkg.engines.dsh === "string" && pkg.engines.dsh.includes("<0.5.0-0"));
   assert.equal(pkg.dsh.version, pkg.version);
 });
 
@@ -915,9 +915,10 @@ test("v0.4.0 upgrades: DSH 0.3.0-rc.4 events, pinned intent anchors, compaction 
     assert.equal(rawResp.json.raw.todos.length, 2);
     assert.equal(rawResp.json.raw.tools.length, 2);
 
-    // Verify client.js exports formatHandoffPack and passes summaryLabel to insertQuote
+    // Verify client.js exports formatHandoffPack and passes an rc.1 QuoteSummary object to insertQuote
     const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
-    assert.ok(clientSrc.includes("input.insertQuote(payload, summaryLabel"));
+    assert.ok(clientSrc.includes("const quoteSummary = quoteLabel ? { label: quoteLabel, title: quoteLabel, body: payload } : undefined;"));
+    assert.ok(clientSrc.includes("input.insertQuote(payload, quoteSummary)"));
     let loadedSpec = null;
     const sandbox = {
       window: { __ModuleLoader__: { load(spec) { loadedSpec = spec; } }, innerWidth: 1440, innerHeight: 900, location: { port: "43120", origin: "http://127.0.0.1:43120" } },
@@ -946,6 +947,183 @@ test("v0.4.0 upgrades: DSH 0.3.0-rc.4 events, pinned intent anchors, compaction 
     assert.ok(handoff.includes("PostgreSQL"));
     assert.ok(handoff.includes("src/gateway/auth.ts"));
     assert.ok(handoff.includes("补齐边界 401 集成测试"));
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v0.5.0 upgrades & bugfixes: DSH 0.4.0-rc.1 timeline_tasks + auxiliaryModel, thinking max-tokens auto step-down retry, concurrent pin preservation, import/export, and handshake handoff", async () => {
+  // 1. Real bugfix: thinking model exhausting maxTokens on reasoningEffort="max" automatically steps down effort & succeeds on retry
+  const seenCalls = [];
+  const thinkingLlm = {
+    stream: async function* (req) {
+      seenCalls.push({ maxTokens: req.maxTokens, reasoningEffort: req.reasoningEffort });
+      if (seenCalls.length === 1) {
+        yield { type: "reasoning-delta", text: "Deep internal chain of thought that consumes all budget..." };
+        yield { type: "finish", reason: { kind: "max-tokens" } };
+        return;
+      }
+      yield { type: "text-delta", text: JSON.stringify({ fidelityScore: 88, summaryDigest: "Recovered cleanly", keptPoints: ["k1"], lostRequirements: [], distortionWarnings: [] }) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  const recovered = await callSidecarJson(thinkingLlm, {
+    provider: "xdpool-global",
+    model: "deepseek-v4.1-flash",
+    reasoningEffort: "max",
+    availableEfforts: [{ id: "off" }, { id: "low" }, { id: "high" }, { id: "max" }],
+    system: "sys",
+    prompt: "audit",
+    maxTokens: 6144,
+  });
+  assert.equal(recovered.fidelityScore, 88);
+  assert.equal(seenCalls.length, 2);
+  assert.ok(seenCalls[0].maxTokens >= 16384, "high/max reasoning effort should auto-boost initial maxTokens");
+  assert.notEqual(seenCalls[1].reasoningEffort, "max", "retry after max-tokens should step down reasoningEffort");
+
+  // And if both attempts exhaust max-tokens with no visible text, rawPreview captures thinking stats instead of empty string
+  const alwaysStarveLlm = {
+    stream: async function* () {
+      yield { type: "reasoning-delta", text: "still thinking endlessly..." };
+      yield { type: "finish", reason: { kind: "max-tokens" } };
+    },
+  };
+  await assert.rejects(
+    () => callSidecarJson(alwaysStarveLlm, { provider: "p", model: "m", reasoningEffort: "max", system: "s", prompt: "p", noRetry: true }),
+    (err) => err.finishReason === "max-tokens" && err.rawPreview.includes("思考过程")
+  );
+
+  // 2. DSH 0.4.0 auxiliaryModel preference honored when user selects Auto model
+  const auxLlm = {
+    listProviders: () => [{ id: "aux-prov", name: "Aux" }, { id: "other", name: "Other" }],
+    listModels: async (pid) => pid === "aux-prov" ? [{ id: "aux-fast", name: "Aux Fast" }] : [{ id: "deepseek-chat", name: "DS" }],
+  };
+  const fakeAux = { config: { model: { get: () => ({ provider: "aux-prov", model: "aux-fast" }) } } };
+  const picked = await resolveSidecarModel(auxLlm, { turns: [] }, {}, {}, fakeAux);
+  assert.deepEqual(picked, { provider: "aux-prov", model: "aux-fast" });
+
+  // 3. Official @deepseek-ai/dsh-timeline tool reconstruction + segmented statusCounts + elapsedMs + firstToolCallId + import + concurrent pin preservation
+  const t0 = 1766000000000;
+  const events040 = [
+    { type: "turn/start", seq: 1, time: t0, data: { turn: 1 } },
+    { type: "user/message", seq: 2, time: t0 + 500, data: { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "搭建任务树并完成认证改造" }] } },
+    { type: "tool/call", seq: 3, time: t0 + 1000, data: { turn: 1, callId: "call-tl-1", name: "timeline_tree", arguments: JSON.stringify({ action: "start", id: "tt-1", title: "认证系统升级" }) } },
+    {
+      type: "tool/call",
+      seq: 4,
+      time: t0 + 2000,
+      data: {
+        turn: 1,
+        callId: "call-tl-2",
+        name: "timeline_tasks",
+        arguments: JSON.stringify({
+          tree: "tt-1",
+          tasks: [
+            { id: "a", title: "刷新锁改造", status: "completed", weight: 2 },
+            { id: "b", title: "补充回归测试", status: "in_progress", weight: 1 },
+            { id: "c", title: "等待运维密钥", status: "blocked", weight: 1 },
+          ],
+        }),
+      },
+    },
+    { type: "assistant/message", seq: 5, time: t0 + 65000, data: { turn: 1, step: 1, message: { content: [{ type: "text", text: "已完成刷新锁改造，待补测试与密钥。" }] }, usage: { inputTokens: 8000, outputTokens: 400, cacheReadTokens: 6000 } } },
+    { type: "turn/end", seq: 6, time: t0 + 66000, data: { turn: 1, reason: { kind: "completed" } } },
+  ];
+
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dsh-intent-tree-v050-"));
+  try {
+    let releaseLlm;
+    const slowLlm = {
+      listProviders: () => [{ id: "deepseek", name: "DeepSeek" }],
+      listModels: async () => [{ id: "deepseek-chat", name: "DS" }],
+      stream: async function* () {
+        await new Promise((r) => { releaseLlm = r; });
+        yield {
+          type: "text-delta",
+          text: JSON.stringify({
+            updatedMainlineGoal: "",
+            nodes: [{ turn: 1, branch: "main", relevance: 95, parentTurn: null, branchTopic: "主线推进", title: "认证改造首轮", userTask: "搭建任务树并完成认证改造", didWhat: "完成刷新锁改造", status: "partial", completion: 70, openIssues: ["待补测试"], mainlineRelation: "主线核心" }],
+          }),
+        };
+        yield { type: "finish", reason: { kind: "stop" } };
+      },
+    };
+    const runtime = createIntentTreeRuntime({
+      store: new IntentTreeStore(tmpDir),
+      getLlm: () => slowLlm,
+      getSessions: () => ({ list: () => [], get: () => undefined }),
+      getSessionQuery: () => ({
+        listSessions: async () => [],
+        readSession: async () => ({ header: { id: "s-040", cwd: "/repo/auth", createdAt: t0 }, events: events040 }),
+      }),
+    });
+
+    const invoke = async (method, url, body) => {
+      let status = 0, out = "";
+      const req = Object.assign(Readable.from(body ? [JSON.stringify(body)] : []), {
+        method,
+        url,
+        headers: { host: "127.0.0.1:43120" },
+      });
+      await runtime.handleHttp(req, { writeHead(s) { status = s; }, end(b) { out = String(b || ""); } });
+      return { status, json: JSON.parse(out) };
+    };
+
+    const initial = await invoke("GET", "/dsh-intent-tree/tree?sessionId=s-040");
+    assert.equal(initial.status, 200);
+    const tr = initial.json.tree;
+    assert.equal(tr.officialTaskTrees.length, 1);
+    assert.equal(tr.officialTaskTrees[0].title, "认证系统升级");
+    assert.equal(tr.officialTaskTrees[0].progressPct, 50); // weight 2 / (2+1+1) = 50%
+    assert.equal(tr.officialTaskTrees[0].blocked, 1);
+    assert.equal(tr.nodes[0].firstToolCallId, "call-tl-1");
+    assert.ok(tr.contextHealth.elapsedMs >= 65000);
+    assert.ok(tr.contextHealth.statusCounts);
+
+    // Start background analysis, add a pin CONCURRENTLY, then let analysis finish -> pin MUST NOT be lost!
+    await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-040", mode: "missing" });
+    await new Promise((r) => setTimeout(r, 20));
+    await invoke("POST", "/dsh-intent-tree/pin", { sessionId: "s-040", action: "add", text: "并发添加的硬约束绝不能被分析覆盖" });
+    if (releaseLlm) releaseLlm();
+    for (let i = 0; i < 40 && runtime.analyzer.getStatus("s-040").running; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const afterBg = await invoke("GET", "/dsh-intent-tree/tree?sessionId=s-040");
+    assert.equal(afterBg.json.tree.nodes[0].source, "llm");
+    assert.ok(afterBg.json.tree.pins.some((p) => p.text.includes("并发添加的硬约束")));
+
+    // Snapshot import endpoint merges pins & manual edits safely
+    const imp = await invoke("POST", "/dsh-intent-tree/import", {
+      sessionId: "s-040",
+      snapshot: {
+        mainlineGoal: "导入锁定的核心主线",
+        lockMainline: true,
+        pins: [{ turn: null, text: "导入的不可违背规范" }],
+        nodes: [{ turn: 1, title: "导入修正标题", branch: "main", manualEdit: true, source: "llm", didWhat: "导入结论" }],
+      },
+    });
+    assert.equal(imp.status, 200);
+    assert.equal(imp.json.tree.mainlineGoal, "导入锁定的核心主线");
+    assert.equal(imp.json.tree.nodes[0].title, "导入修正标题");
+    assert.equal(imp.json.tree.pins.length, 2);
+
+    // Handshake handoff pack includes official task tree + numbered constraints/gaps + READY protocol
+    const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
+    let loadedSpec = null;
+    const sandbox = {
+      window: { __ModuleLoader__: { load(spec) { loadedSpec = spec; } }, innerWidth: 1440, innerHeight: 900, location: { port: "43120", origin: "http://127.0.0.1:43120" } },
+      navigator: { userAgent: "Electron", platform: "Win32" },
+      location: { port: "43120", origin: "http://127.0.0.1:43120" },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      console, URL, URLSearchParams, Map, Set, Math, JSON, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+    };
+    vm.runInNewContext(clientSrc, sandbox);
+    const mod = loadedSpec.factory(() => ({ createElement: () => null, Fragment: Symbol(), useState: () => [null, () => {}], useEffect: () => {}, useCallback: (f) => f, useRef: () => ({}), useMemo: (f) => f() }));
+    const hs = mod.__test.formatHandoffPack(imp.json.tree, { handshake: true, includeFiles: true });
+    assert.ok(hs.includes("C-01"));
+    assert.ok(hs.includes("认证系统升级"));
+    assert.ok(hs.includes("回读握手协议"));
+    assert.ok(hs.includes("READY"));
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }

@@ -4,6 +4,38 @@
 
 ---
 
+## [0.5.0] - 2026-12-28
+
+> GitHub Release: [v0.5.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.0)
+
+### 适配 (Compatibility — DeepSeek Harness `0.4.0-rc.1`)
+- **全面适配 DeepSeek Harness `0.4.0-rc.1`（兼容 `0.2.0-rc.2` ~ `0.4.x`，Cordis `4.3.0`，Node `24.22.3` / `>=22`）**：
+  - 将 `package.json` 的 `engines.dsh` 升级为 `">=0.2.0-rc.2 <0.5.0-0"`、`dshTarget` 更新为 `"0.4.0-rc.1"`、`peerDependencies.@deepseek-ai/cordis` 放宽为 `">=4.0.0 <5.0.0"`，在 DSH `0.4.0-rc.1` 下原生通过兼容性校验；
+  - **可选接入 DSH `0.4.0` 官方辅助模型服务（`ctx.auxiliaryModel`）**：当旁路模型设为「自动优选」时，自动优先复用用户在 DSH `0.4.0` 全局设置的官方辅助模型路由（旧版本 DSH 无此服务时静默降级）。
+
+### 新增 (Added — 参考 DSH 官方任务树 `@deepseek-ai/dsh-timeline` 与社区优秀插件)
+- **🌿 融合 DSH 官方「任务树」进度与分段进度条**：
+  - 原生解析会话日志中的官方 `timeline_tree` / `timeline_tasks` 工具调用，还原官方任务树标题、加权完成百分比与各子任务状态，并在报告中心「📋 项目总览」及「📦 交接包」中自动同步呈现；
+  - 借鉴官方任务树体验，在子工具栏新增**多色分段进度条**（绿=已完成 / 蓝=推进中 / 紫=支线探索 / 橙=已中断 / 红=阻塞报错，悬停显示精确占比）与**会话累计耗时（`⏱`）**。
+- **🎯 官方「轨迹」视图一键定位**：接入 DSH `0.4.0` `conversation.view` 标准 `slotProps.inspectCall(callId)`，在节点详情抽屉底栏与无损原文工具轨迹中支持一键 **`🎯 跳至轨迹`**，直达 DSH 官方轨迹面板中对应工具调用。
+- **🤝 交接包「回读握手协议」（借鉴 `dsh-plugin-task-forge`）**：在「📦 交接包」新增 **`🤝 回读握手协议`** 开关（默认开启），自动对目标 `G-01`、硬约束 `C-xx`、未决缺口 `Q-xx` 编号，要求接收方新会话 AI 先复述理解、确认缺口并声明 `READY` 后再开工，大幅降低新会话“跑偏乱改”风险。
+- **💾 `.intent-tree.json` 快照导出与导入恢复（借鉴官方任务树导出/导入）**：新增 `POST /dsh-intent-tree/import` 接口与报告中心 **`⬇ 导出 JSON` / `⬆ 导入`** 按钮，完整备份并安全合并主线目标、原意锚点、手动编辑节点与压缩保真度审计成果。
+- **✏️ 节点原地快捷编辑**：在节点详情抽屉新增 **`✏️ 编辑`** 按钮，支持原地修改节点标题、支线标签与结论备注，保存后标记 `manualEdit: true` 永不被增量提炼覆盖。
+
+### 修复 (Fixed)
+- **根治推理模型（如 `deepseek-v4.1-flash` + `reasoningEffort: max`）审计压缩点触发 `max-tokens` 空正文报错**：
+  - 高/最高推理强度时自动大幅提升 `maxTokens` 预算（`16384 ~ 32768`），避免思考过程把 JSON 输出配额吃光；
+  - 捕获 `reasoning-delta` / `reasoning` 流片段，即使触达上限也在报错日志中明确展示已思考字数与摘要而非空白；
+  - `max-tokens` 自动重试时智能**降档推理强度**（而非原样重撞同一堵墙），显著提高审计一次成功率。
+- **修复后台多批次提炼期间并发修改丢失的问题**：`IntentTreeAnalyzer` 每批写回磁盘前会合并最新保存的 `tree.pins`、`lockMainline` 与 `manualEdit` 节点，分析过程中随时钉选锚点或手动编辑节点不再被覆盖。
+- **修复多项 UI 细节 Bug**：
+  - 修复浅色模式下收起悬浮胶囊（`.dit-pill`）未跟随浅色主题变量的问题；
+  - 修复清单视图中已钉选锚点行缺少金色高亮边框的问题；
+  - 统一 `Esc` 键盘分层关闭顺序（报告弹窗 → 节点编辑 → 详情抽屉 → 全屏），修复一次按 `Esc` 同时关闭弹窗并退出全屏的冲突；
+  - 修复无损原文缓存（`rawTurnCacheRef`）在活跃轮次推进后未按 `endSeq` 刷新的问题，以及启发式重分类后 `contextHealth.mainlineRatio` 未同步更新的问题。
+
+---
+
 ## [0.4.0] - 2026-12-19
 
 > GitHub Release: [v0.4.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.4.0)
