@@ -1,0 +1,83 @@
+name: Sync Plugin Marketplaces on Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (defaults to package.json version)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync-markets:
+    name: Sync Release to DSH Plugin Marketplaces
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run marketplace sync script
+        id: sync
+        env:
+          MARKETPLACE_PR_TOKEN: ${{ secrets.MARKETPLACE_PR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          VER="$INPUT_VERSION"
+          if [ -z "$VER" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -n "$VER" ]; then
+            node scripts/sync-marketplaces.mjs --version "$VER" > sync-result.json
+          else
+            node scripts/sync-marketplaces.mjs > sync-result.json
+          fi
+          cat sync-result.json
+
+      - name: Notify owner with PR status or 1-click links
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("node:fs");
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const res = JSON.parse(fs.readFileSync("sync-result.json", "utf8"));
+            const rows = (res.results || []).map((r) => {
+              const name = r.market || "unknown";
+              if (r.skipped) return `| ${name} | ⏭️ 跳过 (\`${r.reason}\`) | — |`;
+              if (r.status === "created" || r.status === "already-open") {
+                return `| ${name} | ✅ PR 已提交 (\`${r.status}\`) | ${r.prUrl} |`;
+              }
+              if (r.compareUrl) {
+                return `| ${name} | ⚠️ Fork 分支已就绪，需一键点提交 | [👉 一键提交 PR](${r.compareUrl}) |`;
+              }
+              return `| ${name} | ❌ 异常 | \`${r.error || "unknown"}\` |`;
+            });
+
+            const needsManual = (res.results || []).some((r) => r.status === "manual-required" || r.error);
+            if (!needsManual) return;
+
+            const body = [
+              `@${owner} 新版本 **\`v${res.version}\`** 已发布，插件市场同步状态如下：`,
+              "",
+              `| 插件市场 | 状态 | 链接 |`,
+              `| :--- | :--- | :--- |`,
+              ...rows,
+              "",
+              `> 💡 若希望以后每次发版**全自动免点击创建跨仓库 PR**，请在仓库 \`Settings → Secrets and variables → Actions\` 添加名为 \`MARKETPLACE_PR_TOKEN\` 的 Classic PAT（勾选 \`public_repo\`）。`,
+            ].join("\n");
+
+            await github.rest.issues.create({
+              owner,
+              repo,
+              title: `[发版同步] v${res.version} 插件市场 PR 待确认`,
+              body,
+            });

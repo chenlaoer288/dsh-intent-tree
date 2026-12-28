@@ -26,7 +26,8 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "install:dsh": "node scripts/install.mjs",
-    "uninstall:dsh": "node scripts/uninstall.mjs"
+    "uninstall:dsh": "node scripts/uninstall.mjs",
+    "sync:markets": "node scripts/sync-marketplaces.mjs"
   },
   "keywords": [
     "dsh",

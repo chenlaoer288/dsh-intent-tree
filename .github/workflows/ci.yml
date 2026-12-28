@@ -42,6 +42,7 @@ jobs:
           node --check client.js
           node --check scripts/install.mjs
           node --check scripts/uninstall.mjs
+          node --check scripts/sync-marketplaces.mjs
       - name: Run test suite
         run: npm test
       - name: Verify npm pack manifest
@@ -130,7 +131,9 @@ jobs:
               per_page: 50,
             });
 
-            const testJobs = (jobsData.jobs || []).filter((j) => j.name !== "GitHub CI Alert Notification");
+            const testJobs = (jobsData.jobs || []).filter(
+              (j) => j.name !== "GitHub CI Alert Notification" && j.conclusion !== "skipped"
+            );
             const rows = testJobs.map((j) => {
               const icon = j.conclusion === "success" ? "✅" : j.conclusion === "cancelled" ? "⚠️" : "❌";
               const kind = j.conclusion === "success"
@@ -141,10 +144,10 @@ jobs:
               return `| ${j.name} | ${icon} \`${j.conclusion || j.status}\` | ${j.runner_name || "*(未分配)*"} | ${kind} |`;
             });
 
-            const failedNames = testJobs
-              .filter((j) => j.conclusion !== "success")
-              .map((j) => j.name)
-              .join(", ") || "CI";
+            const failedJobs = testJobs.filter((j) => j.conclusion !== "success");
+            const failedNames = failedJobs.map((j) => j.name).join(", ") || "CI";
+            const infraOnly = failedJobs.length > 0 && failedJobs.every((j) => !j.runner_name || j.conclusion === "cancelled");
+            const titlePrefix = infraOnly ? "[CI Runner 中断]" : "[CI 代码报错]";
 
             const body = [
               `@${owner} GitHub Actions CI 在提交 \`${sha}\` 上未全绿（总体状态: \`${testResult}\`），请查看：`,
@@ -170,7 +173,7 @@ jobs:
               await github.rest.issues.create({
                 owner,
                 repo,
-                title: `[CI 告警] ${failedNames} 异常 (${sha})`,
+                title: `${titlePrefix} ${failedNames} (${sha})`,
                 body,
                 labels: [labelName],
               });

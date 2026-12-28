@@ -83,3 +83,5 @@ When bumping the plugin version, update all of these locations together:
 - `README.md` & `README.en.md` (tarball URL, badges, feature highlights)
 - `llms.txt` (version & tarball URL)
 - `CHANGELOG.md` (release notes)
+- `scripts/sync-marketplaces.mjs` (`DESC_EN` / `DESC_ZH` if major features changed)
+- Publish GitHub Release `v<version>` with `dsh-intent-tree-<version>.tgz` attached — `.github/workflows/release-sync-markets.yml` automatically triggers on `release: published` to sync `awesome-dsh-plugin` and `dsh-plugin-radar` (or run `npm run sync:markets` manually).
