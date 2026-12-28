@@ -1,117 +1,159 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0b1020"/>
-      <stop offset="55%" stop-color="#11182c"/>
-      <stop offset="100%" stop-color="#16142c"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090e1c"/>
+      <stop offset="52%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#171430"/>
     </linearGradient>
-    <radialGradient id="glowBlue" cx="22%" cy="35%" r="48%">
-      <stop offset="0%" stop-color="#3b6cff" stop-opacity="0.28"/>
+    <radialGradient id="glowBlue" cx="20%" cy="32%" r="46%">
+      <stop offset="0%" stop-color="#3b6cff" stop-opacity="0.30"/>
       <stop offset="100%" stop-color="#3b6cff" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowAmber" cx="78%" cy="48%" r="40%">
-      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.20"/>
+    <radialGradient id="glowAmber" cx="76%" cy="38%" r="38%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowPurple" cx="65%" cy="85%" r="36%">
-      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.22"/>
+    <radialGradient id="glowPurple" cx="68%" cy="86%" r="38%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="360" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="68%" stop-color="#dbeafe"/>
+      <stop offset="100%" stop-color="#a5b4fc"/>
+    </linearGradient>
     <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.16"/>
     </pattern>
   </defs>
 
-  <!-- Background -->
-  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
-  <rect width="1200" height="320" rx="18" fill="url(#dots)"/>
-  <rect width="1200" height="320" rx="18" fill="url(#glowBlue)"/>
-  <rect width="1200" height="320" rx="18" fill="url(#glowAmber)"/>
-  <rect width="1200" height="320" rx="18" fill="url(#glowPurple)"/>
-  <rect x="1" y="1" width="1198" height="318" rx="17" stroke="#334155" stroke-opacity="0.6" stroke-width="1.5"/>
+  <!-- Canvas Background -->
+  <rect width="1200" height="340" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#dots)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#glowBlue)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#glowAmber)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#glowPurple)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="17" stroke="#334155" stroke-opacity="0.65" stroke-width="1.5"/>
 
   <!-- Left Title Block -->
-  <g transform="translate(56, 62)">
-    <rect x="0" y="0" width="218" height="28" rx="14" fill="#3b6cff" fill-opacity="0.16" stroke="#4f7cff" stroke-opacity="0.5"/>
+  <g transform="translate(52, 46)">
+    <!-- Status Badge -->
+    <rect x="0" y="0" width="332" height="28" rx="14" fill="#3b6cff" fill-opacity="0.15" stroke="#60a5fa" stroke-opacity="0.48"/>
     <circle cx="15" cy="14" r="4.5" fill="#10b981"/>
-    <text x="27" y="18.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#93b4ff">DeepSeek Harness Plugin · v0.1</text>
+    <text x="27" y="18.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#bfdbfe">DeepSeek Harness Plugin · v0.5.0 · DSH 0.2~0.4</text>
 
-    <text x="0" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="46" font-weight="800" fill="#f8fafc" letter-spacing="-0.8">dsh-intent-tree</text>
-    <text x="0" y="120" font-family="'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="18" font-weight="600" fill="#cbd5e1">长会话原意进程树 &amp; 压缩点保真度审计悬浮窗</text>
-    <text x="0" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94a3b8">Mainline / Side-Branch Summary Tree · Compaction Audit · One-Click Quote Recall</text>
+    <!-- Title -->
+    <text x="0" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="48" font-weight="800" fill="url(#titleGrad)" letter-spacing="-1">dsh-intent-tree</text>
+    <text x="0" y="118" font-family="'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="18.5" font-weight="700" fill="#e2e8f0">长会话原意进程树 · 压缩保真审计 · 无损跨会话交接</text>
+    <text x="0" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#94a3b8">Mainline/Side-Branch Tree · Pinned Anchors · Compaction Audit · Read-Back Handoff</text>
 
-    <!-- Feature Pills -->
-    <g transform="translate(0, 174)">
-      <rect x="0" y="0" width="108" height="28" rx="7" fill="#1e293b" stroke="#3b6cff" stroke-opacity="0.55"/>
-      <text x="54" y="18" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#93b4ff">主/支线自动区分</text>
+    <!-- Feature Pills Row 1 -->
+    <g transform="translate(0, 168)">
+      <rect x="0" y="0" width="114" height="28" rx="7" fill="#172033" stroke="#3b6cff" stroke-opacity="0.6"/>
+      <text x="57" y="18.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#93c5fd">主/支线结构树</text>
 
-      <rect x="118" y="0" width="108" height="28" rx="7" fill="#1e293b" stroke="#f59e0b" stroke-opacity="0.55"/>
-      <text x="172" y="18" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#fbbf24">压缩摘要审计</text>
+      <rect x="124" y="0" width="118" height="28" rx="7" fill="#1f1b13" stroke="#f59e0b" stroke-opacity="0.65"/>
+      <text x="183" y="18.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#fcd34d">📌 锚点防遗忘</text>
 
-      <rect x="236" y="0" width="112" height="28" rx="7" fill="#1e293b" stroke="#8b5cf6" stroke-opacity="0.55"/>
-      <text x="292" y="18" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#c4b5fd">可调透明悬浮窗</text>
+      <rect x="252" y="0" width="124" height="28" rx="7" fill="#231618" stroke="#f97316" stroke-opacity="0.6"/>
+      <text x="314" y="18.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#fdba74">⚡ 压缩保真审计</text>
 
-      <rect x="358" y="0" width="108" height="28" rx="7" fill="#1e293b" stroke="#10b981" stroke-opacity="0.55"/>
-      <text x="412" y="18" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#34d399">一键引用释放</text>
+      <rect x="386" y="0" width="118" height="28" rx="7" fill="#122421" stroke="#10b981" stroke-opacity="0.6"/>
+      <text x="445" y="18.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#6ee7b7">📦 回读握手交接</text>
+    </g>
+
+    <!-- Feature Pills Row 2 -->
+    <g transform="translate(0, 206)">
+      <rect x="0" y="0" width="150" height="28" rx="7" fill="#1d1831" stroke="#8b5cf6" stroke-opacity="0.6"/>
+      <text x="75" y="18.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#c4b5fd">🪟 跨屏浮窗 &amp; 竖屏</text>
+
+      <rect x="160" y="0" width="154" height="28" rx="7" fill="#132230" stroke="#38bdf8" stroke-opacity="0.55"/>
+      <text x="237" y="18.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#7dd3fc">🌿 融合官方任务树</text>
+
+      <rect x="324" y="0" width="180" height="28" rx="7" fill="#161f2e" stroke="#64748b" stroke-opacity="0.55"/>
+      <text x="414" y="18.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#cbd5e1">Zero Deps · 0ms Cache · llms.txt</text>
     </g>
   </g>
 
-  <!-- Right Graphic: Stylized Mini Intent Workflow Tree -->
-  <g transform="translate(598, 44)">
-    <!-- Connectors -->
-    <path d="M 148 56 C 175 56, 178 56, 204 56" stroke="#3b6cff" stroke-width="2.5" fill="none"/>
-    <path d="M 340 56 C 365 56, 368 56, 392 56" stroke="#f59e0b" stroke-width="2.5" fill="none"/>
-    <path d="M 74 98 C 74 146, 108 174, 152 174" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="6 4" fill="none"/>
-    <path d="M 304 174 C 334 174, 342 174, 368 174" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="6 4" fill="none"/>
+  <!-- Right Graphic: Stylized v0.5.0 Intent Tree + Official Progress Bar -->
+  <g transform="translate(596, 30)">
+    <!-- Mini Subbar (Segmented Progress + Handoff Pill) -->
+    <rect x="0" y="0" width="552" height="30" rx="8" fill="#111827" fill-opacity="0.92" stroke="#334155" stroke-width="1"/>
+    <text x="12" y="19" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#cbd5e1">🌿 任务进度</text>
+    <!-- Segmented bar -->
+    <rect x="82" y="10" width="176" height="10" rx="5" fill="#1e293b"/>
+    <rect x="82" y="10" width="112" height="10" rx="5" fill="#10b981"/>
+    <rect x="196" y="10" width="38" height="10" rx="2" fill="#3b82f6"/>
+    <rect x="236" y="10" width="14" height="10" rx="2" fill="#f59e0b"/>
+    <text x="268" y="19" font-family="ui-monospace, monospace" font-size="10" fill="#94a3b8">18/24 · 2h14m</text>
+    <rect x="372" y="6" width="76" height="18" rx="5" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-opacity="0.5"/>
+    <text x="410" y="18.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="700" fill="#fcd34d">📌 锚点 ×4</text>
+    <rect x="456" y="6" width="88" height="18" rx="5" fill="#10b981" fill-opacity="0.16" stroke="#10b981" stroke-opacity="0.5"/>
+    <text x="500" y="18.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="700" fill="#6ee7b7">📦 交接 READY</text>
 
-    <!-- Node T12 (Main) -->
-    <rect x="0" y="14" width="148" height="84" rx="11" fill="#181f32" stroke="#3b6cff" stroke-width="1.6"/>
-    <rect x="0" y="14" width="4" height="84" rx="2" fill="#3b6cff"/>
-    <text x="14" y="34" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#e2e8f0">T12</text>
-    <rect x="44" y="22" width="54" height="16" rx="4" fill="#3b6cff" fill-opacity="0.22"/>
-    <text x="71" y="33.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#93b4ff">主线 96%</text>
-    <text x="136" y="34" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#34d399">100%</text>
-    <text x="14" y="56" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#f1f5f9">重构并发刷新锁</text>
-    <text x="14" y="74" font-family="'PingFang SC', sans-serif" font-size="10" fill="#94a3b8">禁止静默吞 401 约束</text>
-    <rect x="86" y="79" width="52" height="14" rx="4" fill="#3b6cff" fill-opacity="0.2"/>
-    <text x="112" y="89.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9" fill="#93b4ff">引用释放</text>
+    <!-- Connectors -->
+    <path d="M 152 94 C 178 94, 182 94, 206 94" stroke="#3b6cff" stroke-width="2.5" fill="none"/>
+    <path d="M 346 94 C 370 94, 374 94, 398 94" stroke="#f59e0b" stroke-width="2.5" fill="none"/>
+    <path d="M 76 138 C 76 186, 110 214, 154 214" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="6 4" fill="none"/>
+    <path d="M 312 214 C 340 214, 348 214, 374 214" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="6 4" fill="none"/>
+
+    <!-- Node T12 (Main + Pinned Anchor) -->
+    <rect x="0" y="50" width="152" height="88" rx="11" fill="#172033" stroke="#f59e0b" stroke-width="1.6"/>
+    <rect x="0" y="50" width="4.5" height="88" rx="2" fill="#3b6cff"/>
+    <text x="14" y="70" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#f8fafc">T12</text>
+    <rect x="44" y="58" width="52" height="16" rx="4" fill="#3b6cff" fill-opacity="0.24"/>
+    <text x="70" y="69.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#93c5fd">主线 96%</text>
+    <rect x="102" y="58" width="42" height="16" rx="4" fill="#f59e0b" fill-opacity="0.22"/>
+    <text x="123" y="69.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9" font-weight="700" fill="#fcd34d">📌 锚点</text>
+    <text x="14" y="92" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#f1f5f9">重构并发刷新锁</text>
+    <text x="14" y="109" font-family="'PingFang SC', sans-serif" font-size="9.8" fill="#cbd5e1">硬约束：禁止静默吞 401</text>
+    <rect x="14" y="117" width="54" height="14" rx="4" fill="#1e293b" stroke="#475569" stroke-width="0.7"/>
+    <text x="41" y="127" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="8.5" fill="#94a3b8">📜 原文</text>
+    <rect x="88" y="117" width="54" height="14" rx="4" fill="#3b6cff" fill-opacity="0.24"/>
+    <text x="115" y="127" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="8.5" font-weight="600" fill="#93c5fd">引用释放</text>
 
     <!-- Compaction Gate #2 -->
-    <rect x="204" y="20" width="136" height="72" rx="12" fill="#2a1f14" stroke="#f59e0b" stroke-width="1.6"/>
-    <text x="216" y="39" font-family="'PingFang SC', sans-serif" font-size="11" font-weight="700" fill="#fbbf24">⚡ 压缩 #2</text>
-    <rect x="282" y="27" width="48" height="16" rx="4" fill="#ef4444" fill-opacity="0.22"/>
-    <text x="306" y="38.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9" font-weight="600" fill="#fca5a5">保真 64%</text>
-    <text x="216" y="58" font-family="ui-monospace, monospace" font-size="10" fill="#fde68a">覆 T1~T24 · -186k</text>
-    <text x="216" y="78" font-family="'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#fca5a5">⚠ 2 项原意遗漏</text>
+    <rect x="206" y="56" width="140" height="76" rx="12" fill="#2a1d12" stroke="#f59e0b" stroke-width="1.6"/>
+    <text x="218" y="75" font-family="'PingFang SC', sans-serif" font-size="11" font-weight="700" fill="#fbbf24">⚡ 压缩 #2</text>
+    <rect x="286" y="63" width="50" height="16" rx="4" fill="#ef4444" fill-opacity="0.24"/>
+    <text x="311" y="74.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9" font-weight="700" fill="#fca5a5">保真 64%</text>
+    <text x="218" y="95" font-family="ui-monospace, monospace" font-size="10" fill="#fde68a">T1~T24 · -186k tok</text>
+    <text x="218" y="116" font-family="'PingFang SC', sans-serif" font-size="10" font-weight="700" fill="#fca5a5">📌 1 锚点疑漏 · 召回</text>
 
-    <!-- Node T25 (Main) -->
-    <rect x="392" y="14" width="148" height="84" rx="11" fill="#181f32" stroke="#3b6cff" stroke-width="1.6"/>
-    <rect x="392" y="14" width="4" height="84" rx="2" fill="#3b6cff"/>
-    <text x="406" y="34" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#e2e8f0">T25</text>
-    <rect x="436" y="22" width="54" height="16" rx="4" fill="#3b6cff" fill-opacity="0.22"/>
-    <text x="463" y="33.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#93b4ff">主线 92%</text>
-    <text x="528" y="34" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#60a5fa">75%</text>
-    <text x="406" y="56" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#f1f5f9">恢复多标签登出测试</text>
-    <text x="406" y="74" font-family="'PingFang SC', sans-serif" font-size="10" fill="#fbbf24">⚠ 1 项待确认方案</text>
-    <rect x="478" y="79" width="52" height="14" rx="4" fill="#3b6cff" fill-opacity="0.2"/>
-    <text x="504" y="89.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9" fill="#93b4ff">引用释放</text>
+    <!-- Node T25 (Main + Trajectory Jump) -->
+    <rect x="398" y="50" width="154" height="88" rx="11" fill="#172033" stroke="#3b6cff" stroke-width="1.6"/>
+    <rect x="398" y="50" width="4.5" height="88" rx="2" fill="#3b6cff"/>
+    <text x="412" y="70" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#f8fafc">T25</text>
+    <rect x="442" y="58" width="52" height="16" rx="4" fill="#3b6cff" fill-opacity="0.24"/>
+    <text x="468" y="69.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#93c5fd">主线 92%</text>
+    <text x="540" y="70" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#34d399">85%</text>
+    <text x="412" y="92" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#f1f5f9">多标签登出联调</text>
+    <text x="412" y="109" font-family="'PingFang SC', sans-serif" font-size="9.8" fill="#fbbf24">⚠ 1 项待确认 · Q-01</text>
+    <rect x="412" y="117" width="56" height="14" rx="4" fill="#0ea5e9" fill-opacity="0.2"/>
+    <text x="440" y="127" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="8.5" font-weight="600" fill="#7dd3fc">🎯 跳轨迹</text>
+    <rect x="488" y="117" width="54" height="14" rx="4" fill="#3b6cff" fill-opacity="0.24"/>
+    <text x="515" y="127" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="8.5" font-weight="600" fill="#93c5fd">引用释放</text>
 
     <!-- Side Node T13 -->
-    <rect x="152" y="132" width="152" height="84" rx="11" fill="#1a172b" stroke="#8b5cf6" stroke-width="1.4" stroke-dasharray="5 3"/>
-    <rect x="152" y="132" width="4" height="84" rx="2" fill="#8b5cf6"/>
-    <text x="166" y="152" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#e2e8f0">T13</text>
-    <rect x="196" y="140" width="68" height="16" rx="4" fill="#8b5cf6" fill-opacity="0.24"/>
-    <text x="230" y="151.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#c4b5fd">支线·环境配置</text>
-    <text x="166" y="174" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#e2e8f0">排查代理端口冲突</text>
-    <text x="166" y="192" font-family="'PingFang SC', sans-serif" font-size="10" fill="#94a3b8">临时分支 · 不污染主线</text>
+    <rect x="154" y="170" width="158" height="84" rx="11" fill="#1a172e" stroke="#8b5cf6" stroke-width="1.4" stroke-dasharray="5 3"/>
+    <rect x="154" y="170" width="4" height="84" rx="2" fill="#8b5cf6"/>
+    <text x="168" y="190" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#e2e8f0">T13</text>
+    <rect x="198" y="178" width="72" height="16" rx="4" fill="#8b5cf6" fill-opacity="0.24"/>
+    <text x="234" y="189.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#c4b5fd">支线·环境配置</text>
+    <text x="168" y="212" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#e2e8f0">排查代理端口冲突</text>
+    <text x="168" y="232" font-family="'PingFang SC', sans-serif" font-size="9.8" fill="#94a3b8">独立泳道 · 不污染主线</text>
 
     <!-- Side Node T14 -->
-    <rect x="368" y="132" width="152" height="84" rx="11" fill="#1a172b" stroke="#8b5cf6" stroke-width="1.4" stroke-dasharray="5 3"/>
-    <rect x="368" y="132" width="4" height="84" rx="2" fill="#8b5cf6"/>
-    <text x="382" y="152" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#e2e8f0">T14</text>
-    <rect x="412" y="140" width="68" height="16" rx="4" fill="#8b5cf6" fill-opacity="0.24"/>
-    <text x="446" y="151.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#c4b5fd">支线·进度审计</text>
-    <text x="382" y="174" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#e2e8f0">盘点各轮遗留待办</text>
-    <text x="382" y="192" font-family="'PingFang SC', sans-serif" font-size="10" fill="#94a3b8">已勾选 3 轮准备释放</text>
+    <rect x="374" y="170" width="178" height="84" rx="11" fill="#1a172e" stroke="#8b5cf6" stroke-width="1.4" stroke-dasharray="5 3"/>
+    <rect x="374" y="170" width="4" height="84" rx="2" fill="#8b5cf6"/>
+    <text x="388" y="190" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#e2e8f0">T14</text>
+    <rect x="418" y="178" width="72" height="16" rx="4" fill="#8b5cf6" fill-opacity="0.24"/>
+    <text x="454" y="189.5" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#c4b5fd">支线·进度审计</text>
+    <text x="388" y="212" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#e2e8f0">盘点未决项 + 锯齿雷达</text>
+    <text x="388" y="232" font-family="'PingFang SC', sans-serif" font-size="9.8" fill="#6ee7b7">✓ 已导出 .intent-tree.json</text>
+
+    <!-- Bottom Caption Pill -->
+    <rect x="0" y="268" width="552" height="20" rx="6" fill="#0f172a" fill-opacity="0.7"/>
+    <text x="276" y="281.5" text-anchor="middle" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10" fill="#94a3b8">只读事件流 · 独立旁路模型（不碰主会话上下文） · 跨屏浮窗 SSE 实时回填 DSH 输入框</text>
   </g>
 </svg>

@@ -2,5 +2,6 @@ node_modules/
 *.tgz
 *.log
 _smoke_*
+*.bak-*
 .DS_Store
 Thumbs.db

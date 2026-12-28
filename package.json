@@ -19,6 +19,8 @@
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
+    "llms.txt",
+    "AGENTS.md",
     "LICENSE"
   ],
   "scripts": {

@@ -1,89 +1,278 @@
 <div align="center">
 
-<img src="./docs/banner.svg" alt="dsh-intent-tree banner" width="100%" />
+<img src="./docs/banner.svg" alt="dsh-intent-tree v0.5.0 banner" width="100%" />
 
 # 🌳 dsh-intent-tree
 
 **Intent & Compaction Audit Workflow Tree Plugin for DeepSeek Harness**
 
-*Turn 100+ turn coding/research sessions into an interactive Mainline vs. Side-Branch summary tree, audit every context compaction for lost user requirements, and quote-inject node summaries straight back into your active chat.*
+*Turn 50–200+ turn AI sessions into an interactive Mainline vs. Side-Branch tree, audit every context compaction for lost user requirements, merge official DSH task trees, and hand off long sessions with a zero-drift Read-Back Handshake.*
 
-[简体中文](./README.md) · [Quick Install](#-quick-install) · [Previews](#-previews) · [Compatibility](#-compatibility-matrix) · [Changelog](./CHANGELOG.md)
+<p>
+  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/Release-v0.5.0-3b6cff?style=flat-square" alt="Release v0.5.0" /></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.x-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22-10b981?style=flat-square" alt="Node.js >= 22" /></a>
+  <img src="https://img.shields.io/badge/Dependencies-0-f59e0b?style=flat-square" alt="Zero Dependencies" />
+  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-11%2F11%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
+  <a href="./llms.txt"><img src="https://img.shields.io/badge/AI%20Docs-llms.txt%20%7C%20AGENTS.md-8b5cf6?style=flat-square" alt="llms.txt & AGENTS.md" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" /></a>
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-3b6cff.svg)](./LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-10b981.svg)](https://nodejs.org/)
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.x-6366f1.svg)](https://github.com/deepseek-ai/deepseek-harness)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-f59e0b.svg)](#)
+<p>
+  <a href="./README.md">🇨🇳 简体中文</a> ·
+  <a href="#quick-overview">⚡ 30s Overview</a> ·
+  <a href="#scenarios">🎯 Scenarios</a> ·
+  <a href="#comparison">🔍 Comparison</a> ·
+  <a href="#quick-install">🚀 Quick Install</a> ·
+  <a href="#compatibility">💻 Compatibility</a> ·
+  <a href="./llms.txt">🤖 llms.txt</a> ·
+  <a href="./AGENTS.md">🧭 AGENTS.md</a> ·
+  <a href="./CHANGELOG.md">📋 Changelog</a>
+</p>
 
 </div>
 
 ---
 
-## Why `dsh-intent-tree`?
+<a id="quick-overview"></a>
+## ⚡ 30-Second Overview
 
-Long-running AI agent sessions (50–200+ turns) inevitably go through multiple rounds of context compaction. Over time:
-* Early hard constraints and user intent silently drift or get dropped from compaction summaries.
-* Unresolved questions, open choices, and partial tasks get buried thousands of lines back.
-* Tangential troubleshooting, reference lookups, and status checks mix linearly into the core project thread.
+> [!TIP]
+> **Built to complement — not replace — official `@deepseek-ai/dsh-timeline`**: DSH's official timeline tracks the agent's forward task plan; `dsh-intent-tree` runs as a **read-only, zero-pollution sidecar** that objectively audits *all* historical turns, mainline/side-branch drift, and compaction fidelity — while automatically ingesting official `timeline_tasks` progress.
 
-**`dsh-intent-tree`** solves this without mutating or polluting your conversation:
-1. **Per-Turn Structured Summary Cards + 0ms Dual-Layer Cache**: Each node shows *your original task*, *what was done / options produced*, *completion status*, *open issues*, and *relation to the project mainline*. Server-side event-invalidated LRU hot cache + client memory cache make reopening instant (`~3ms` hot API, `0ms` UI reopen) while preserving your exact pan/zoom position.
-2. **Automatic Mainline vs. Side-Branch Lanes + Independent Reasoning Effort**: Instant zero-token local TF-IDF + intent classification on open, upgradable on demand via an **independent sidecar LLM** (`ctx.llm.stream()`). Automatically detects each model's native DSH `reasoningEffort` levels — 100% isolated from your main chat and built-in subagents.
-3. **Compaction Gate, Fidelity Audit & Pinned Intent Anchors**: Embeds every `compaction/summary` event onto the timeline spine, shows the exact compaction summary + covered turns + reclaimed tokens, and lets you **pin key turns or custom global constraints (`📌`)** that are automatically checked against every compaction summary (both zero-cost local guardrail & sidecar LLM audit) with one-click recall.
-4. **Cross-Session Handshake Handoff, Official Task Tree Sync, Context Health Radar & Lossless Verbatim Peek (`v0.4.0` / `v0.5.0`)**:
-   - **📦 Handoff Pack + Read-Back Handshake**: One-click structured continuation prompt (mainline goal `G-01`, pinned anchors `C-xx`, official task tree progress, completed milestones, open gaps `Q-xx`, high-severity lost requirements, top files) with optional read-back handshake protocol (`READY` confirmation before acting).
-   - **🌿 Official DSH `0.4.0` Task Tree Sync, Segmented Progress Bar & Trajectory Jump**: Reconstructs `@deepseek-ai/dsh-timeline` (`timeline_tree`/`timeline_tasks`) task progress directly from session logs, adds a color-coded segmented status progress bar + elapsed duration in the subbar, one-click **`🎯 Jump to Trajectory`** (`slotProps.inspectCall`), inline node editing (`✏️`), and **`.intent-tree.json` snapshot export/import**.
-   - **📈 Context Health & Sawtooth Radar**: Zero-dependency inline SVG chart visualizing per-turn token growth, cache hit rate, tool errors, mainline focus ratio, and compaction fidelity markers (click any bar to jump to that turn).
-   - **🔍 Lossless Verbatim Turn Peek**: Expand **`📜 本轮无损原文`** inside any node drawer to inspect verbatim user prompts, Todo snapshots, PTC/tool calls (with Trajectory jump), and full assistant replies, with one-click verbatim Quote recall.
-   - **Smart Thinking-Model Retry & Unified 5-Tab Report Center**: Auto-boosts `maxTokens` and steps down `reasoningEffort` on `max-tokens` truncation retries; optionally honors DSH `0.4.0` `ctx.auxiliaryModel`.
-5. **Screen-Wide Floating Pop-Out Window + One-Click Fullscreen + Hideable Pill + Vertical Mobile Layout**: Click **`↗ 跨屏浮窗`** to detach into a screen-wide / multi-monitor OS floating window (native Always-On-Top Document PiP on Chrome/Edge Web, toolbar-free `--app` desktop window with Windows **`📌 Always-On-Top`** on Electron Desktop), connected back to DSH via a `<5ms` local SSE bridge so one-click Quote Recall still injects directly into your active DSH composer. Click **`⛶ 全屏`** anywhere for crisp monitor-wide fullscreen (`Esc` to exit). The collapsed floating pill can be hidden cleanly (via the pill's `×`, top-bar `浮标: 显 / 隐`, or right-clicking the composer's `🌳 树` button) while keeping the composer trigger and `Alt+Shift+T` / `⌥⇧T` shortcut ready anytime. Toggle **`⇄ Horizontal / ⇅ Vertical`** layout for phones, tablets, and narrow panes (auto-vertical under `768px`, with 1-finger touch pan, 2-finger pinch-zoom, and mobile bottom-sheet detail drawer).
-6. **One-Click & Batch Quote Release (Including Cross-Session)**: Select one or multiple summary nodes (even from another historical session) and inject them directly into your active composer as a native DSH Quote chip or draft block.
+| Pain Point in 50–200+ Turn Sessions | How `dsh-intent-tree` Solves It |
+| :--- | :--- |
+| **Hard constraints silently vanish after repeated compactions** | **📌 Pinned Intent Anchors + ⚡ Compaction Audit**: Zero-cost local check + sidecar LLM fidelity scoring (0–100) with one-click Quote recall |
+| **Core engineering mixes linearly with debugging & lookups** | **🌳 Auto Mainline / Side-Branch Lanes**: Instant zero-token local TF-IDF tree + optional isolated sidecar LLM refinement |
+| **Saturated long sessions get sluggish & risky to reset** | **📦 Read-Back Handshake Handoff Pack**: One-click prompt (`G-01` goal, `C-xx` anchors, `Q-xx` open gaps, key files) requiring `READY` confirmation before acting |
+| **Constant tab switching breaks flow while coding** | **🪟 Translucent Overlay & Screen-Wide Pop-Out**: Adjustable 30–100% opacity, OS-level floating window (Windows Always-On-Top / Web Document PiP), plus mobile vertical touch tree |
 
----
-
-## 📸 Previews
-
-<img src="./docs/preview/workflow-tree.png" alt="Workflow Tree" width="100%" />
-<img src="./docs/preview/compaction-audit.png" alt="Compaction Fidelity Audit" width="100%" />
-<img src="./docs/preview/floating-overlay.png" alt="Floating Translucent Overlay" width="100%" />
+<p align="center">
+  <img src="./docs/preview/workflow-tree.png" alt="dsh-intent-tree Mainline and Side-Branch Workflow Tree" width="100%" />
+  <br />
+  <sub>▲ <b>Mainline & Side-Branch Workflow Tree</b>: Solid blue mainline spine with dashed purple side lanes, right-hand node detail drawer (user intent, deliverables, open issues, touched files), and bottom batch Quote release bar.</sub>
+</p>
 
 ---
 
-## 💻 Compatibility Matrix
+## ✨ Six Defining Capabilities
 
-* **OS**: Windows 10/11, macOS (Apple Silicon & Intel), Linux
-* **Surfaces**: DeepSeek Harness Desktop (Electron — automatic titlebar safe insets for both Windows window controls and macOS traffic lights) & `dsh web` (browser)
-* **Themes**: Automatic Dark & Light theme contrast adaptation
-* **DSH Versions**: Verified on `0.4.0-rc.1` (Cordis `4.3.0`, Node `24.22.3`, React 19, `ctx.auxiliaryModel`, `@deepseek-ai/dsh-timeline` sync, `inspectCall` trajectory jump, `engines.dsh: >=0.2.0-rc.2 <0.5.0-0`), `0.3.0-rc.x`, and `0.2.2-rc.5`; graceful fallbacks for `0.2.0-rc.2` ~ `0.4.x`
-* **Runtime Dependencies**: Zero third-party npm packages
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>🌳 Dual-Engine Parser + 0ms Hot Cache</b><br />
+      Opens 100+ turn sessions instantaneously with <b>0-token local TF-IDF + intent classification</b>; upgrade on demand via an <b>isolated sidecar LLM</b> (auto-detects native <code>reasoningEffort</code>, supports DSH 0.4 <code>ctx.auxiliaryModel</code>). Server LRU cache + client pre-warm deliver <b>0ms reopen</b>.
+    </td>
+    <td width="50%" valign="top">
+      <b>📌 Pinned Anchors + ⚡ Compaction Fidelity Audit</b><br />
+      Embeds every <code>compaction/summary</code> event on the timeline spine. Pin critical turns or custom global rules (<code>📌</code>): every compaction runs a zero-cost local guardrail first, plus sidecar LLM scoring and one-click Quote recall of dropped requirements.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>📦 Read-Back Handshake Handoff + 💾 Snapshots</b><br />
+      Click <code>📦 交接</code> to generate a structured continuation brief (<code>G-01</code> / <code>C-xx</code> / <code>Q-xx</code> / top files) with optional Read-Back Handshake protocol; export/import <code>.intent-tree.json</code> snapshots to preserve pins, inline edits, and compaction audits.
+    </td>
+    <td width="50%" valign="top">
+      <b>🌿 Official Task Tree Sync + 🎯 Trajectory Jump</b><br />
+      Reconstructs DSH 0.4 <code>@deepseek-ai/dsh-timeline</code> (<code>timeline_tree</code>/<code>timeline_tasks</code>) progress into a color-coded <b>segmented progress bar + elapsed timer</b>, adds <code>🎯</code> jump-to-trajectory (<code>inspectCall</code>), and supports inline node editing (<code>✏️</code>).
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>📈 Context Sawtooth Radar + 🔍 Verbatim Peek</b><br />
+      Unified 5-tab Report Center includes a zero-dependency SVG <b>token sawtooth chart</b> (click any bar to jump to that turn), cache hit rate & tool error metrics, and on-demand <code>📜</code> lossless verbatim turn inspection via <code>/turn-raw</code>.
+    </td>
+    <td width="50%" valign="top">
+      <b>🪟 Screen-Wide Pop-Out + ⛶ Fullscreen + ⇅ Mobile</b><br />
+      Open via hideable floating pill, native <code>原意树</code> tab (auto-mutually-exclusive), or composer trigger. Detach into a screen-wide OS floating window with <code>&lt;5ms</code> local SSE Quote bridge, crisp fullscreen, or vertical touch layout for phones/tablets.
+    </td>
+  </tr>
+</table>
 
 ---
 
+<a id="scenarios"></a>
+## 🎯 Real-World Scenarios
+
+### 1. Compaction Black-Box Audit & 📌 Pinned Intent Guardrail
+
+Never wonder what context compaction quietly dropped again:
+* **Zero-Cost Pin Guardrail**: Every pinned constraint (`📌`) is automatically verified against each compaction summary, surfacing immediate alerts when missing.
+* **Sidecar LLM Fidelity Audit**: Compares original user prompts against compaction summaries to score fidelity (`0–100`), flag drift, and list dropped requirements — with automatic thinking-model `max-tokens` step-down retry and 5-layer JSON self-healing.
+* **One-Click Recall**: Click **Quote Recall** beside any omitted constraint to inject it straight back into your active composer.
+
+<p align="center">
+  <img src="./docs/preview/compaction-audit.png" alt="Compaction Fidelity Audit Drawer" width="100%" />
+  <br />
+  <sub>▲ <b>Compaction Fidelity Audit</b>: Inspect fidelity score, covered turns, reclaimed tokens, omitted/weakened user requirements (with one-click Quote recall), and the exact raw compaction summary.</sub>
+</p>
+
+---
+
+### 2. Zero-Interruption Floating Workspace & Cross-Session Quote Recall
+
+Stay in flow while navigating massive sessions:
+* **4 Overlay Presets + OS-Level Pop-Out**: Switch between `1/4 Screen`, `Top Half`, `Floating Window`, and `Large Canvas` (`30–100%` opacity), or detach into a toolbar-free screen-wide window (native Document PiP on Web; Windows Always-On-Top on Desktop) connected via a `<5ms` local SSE bridge.
+* **Cross-Session Quote Injection**: Peek into another 100-turn historical session from the top dropdown and inject selected node summaries straight into your current chat as native DSH Quote chips.
+* **Desktop + Mobile Ergonomics**: Toggle **`⇄ Horizontal / ⇅ Vertical`** (`<768px` auto-vertical with 1-finger pan, 2-finger pinch-zoom, and mobile bottom-sheet drawer). Hide the floating pill anytime via `×` and summon via composer trigger or `Alt+Shift+T` / `⌥⇧T`.
+
+<p align="center">
+  <img src="./docs/preview/floating-overlay.png" alt="Translucent Floating Overlay with Native Quote Chip" width="100%" />
+  <br />
+  <sub>▲ <b>Translucent Overlay + Native Quote Injection</b>: Hover over your live DeepSeek Harness conversation and inject selected node summaries straight into the composer as native Quote chips.</sub>
+</p>
+
+---
+
+### 3. End-to-End Zero-Drift Governance Loop (`v0.5.0`)
+
+Read-only event ingestion, official task-tree merging, sidecar auditing, sawtooth telemetry, and Read-Back Handshake continuity — with **0 third-party dependencies** and **0 main-context pollution**:
+
+<p align="center">
+  <img src="./docs/preview/v050-workflow.svg" alt="v0.5.0 End-to-End Governance Workflow" width="100%" />
+  <br />
+  <sub>▲ <b>v0.5.0 Closed-Loop Architecture</b>: Read-only multi-source capture → Pinned guardrail & isolated sidecar audit → Sawtooth health radar & Trajectory jump → Read-Back Handshake handoff & JSON snapshot portability.</sub>
+</p>
+
+---
+
+<a id="comparison"></a>
+## 🔍 Positioning vs. Official & Community DSH Plugins
+
+| Capability | `dsh-intent-tree` (This Repo) | `@deepseek-ai/dsh-timeline` (Official) | `dsh-context-tree` | `dsh-context` | `dsh-questtree` | `dsh-memory-tree` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Primary Focus** | **Objective intent tree + compaction audit + handoff** | Agent-maintained forward task tree | Truncated context chunks | Diagnostics & stats | Forward quest dock | Backend MCP memory |
+| **Official Task Tree Synergy** | ✅ **Auto-merges `timeline_tasks`** | Native source | Independent | Independent | Independent | Independent |
+| **Auto Mainline / Side Lanes** | ✅ 0-token TF-IDF + sidecar LLM | ⚠️ Task hierarchy only | ⚠️ Explicit forks only | ❌ | ⚠️ Manual | ✅ Root/Branch |
+| **Compaction Audit & Pin Guard** | ✅ Local pin guard + LLM score + recall | ❌ | ❌ | ⚠️ Event/token view | ❌ | ❌ |
+| **Read-Back Handshake Handoff** | ✅ `G-01`/`C-xx`/`Q-xx`/`READY` | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Pop-Out Window & Mobile Vertical** | ✅ 4 sizes + OS pop-out + touch vertical | ❌ Inline only | ❌ | ❌ Tab only | ❌ Sidebar | ❌ No canvas UI |
+| **Single / Batch / Cross-Session Quote** | ✅ Native Quote + SSE pop-out bridge | ❌ | ⚠️ Auto first-turn recall | ❌ | ❌ | ❌ |
+
+---
+
+<a id="quick-install"></a>
 ## 🚀 Quick Install
+
+### Option 1: Cross-Platform Script (Recommended — Desktop Electron & Web)
+
+> [!NOTE]
+> The official CLI `dsh plugin --profile desktop add` blocks desktop profiles by default. Use the bundled cross-platform installer (Windows / macOS / Linux; automatically backs up existing configs).
 
 ```bash
 git clone https://github.com/chenlaoer288/dsh-intent-tree.git
 cd dsh-intent-tree
 
-# Cross-platform installer (handles both Desktop Electron & Web profiles with automatic backups)
+# Install to both Desktop & Web profiles (--copy copies into ~/.dsh/plugins/dsh-intent-tree)
 node scripts/install.mjs --copy
+
+# Or target a single profile
+node scripts/install.mjs --profile desktop --copy
+node scripts/install.mjs --profile web --copy
 ```
 
-Restart DeepSeek Harness after installation, then press **`Alt+Shift+T`** (Windows/Linux) or **`⌥⇧T`** (macOS) to open the floating intent tree.
+### Option 2: Official `dsh plugin` CLI (Web Profile Only)
+
+```bash
+# Direct install from v0.5.0 Release Tarball (no git clone needed)
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz
+
+# Or from a local checkout
+dsh plugin --profile web add file:/path/to/dsh-intent-tree
+```
+
+Restart DeepSeek Harness, then press **`Alt+Shift+T`** (Windows/Linux) or **`⌥⇧T`** (macOS) to open.
 
 ### Uninstall
 
 ```bash
-node scripts/uninstall.mjs              # Keep cached trees
-node scripts/uninstall.mjs --purge-data # Also delete ~/.dsh/data/dsh-intent-tree
+node scripts/uninstall.mjs              # Remove plugin (keeps cached trees)
+node scripts/uninstall.mjs --purge-data # Remove plugin and delete ~/.dsh/data/dsh-intent-tree
 ```
 
-## Development & Tests
+---
+
+<a id="compatibility"></a>
+## 💻 Platform & Version Compatibility Matrix
+
+| Dimension | Status | Details |
+| :--- | :---: | :--- |
+| **DeepSeek Harness `0.4.0-rc.1`** | ✅ Verified | Cordis `4.3.0`, Node `24.22.3`, React 19, optional `ctx.auxiliaryModel`, `@deepseek-ai/dsh-timeline` sync, `inspectCall` trajectory jump (`engines.dsh: ">=0.2.0-rc.2 <0.5.0-0"`) |
+| **DeepSeek Harness `0.3.0-rc.x`** | ✅ Verified | `webServer.auth` + `connection.admit()`, `sessionData`, `insertQuote(text, summary)`, `tool/ptc-dispatch`, `todo/write`, `session/title` |
+| **DeepSeek Harness `0.2.0 – 0.2.3`** | ✅ Supported | 4-tier session read fallback (`sessionQuery` → `sessions` → `sessionData` → `sessionPersistence`) & 4-tier composer injection fallback |
+| **Windows 10/11 (Desktop & Web)** | ✅ Supported | Electron frameless titlebar inset (`44px`), native Windows **`📌 Always-On-Top`** pop-out, zero-privilege Junction install |
+| **macOS (Apple Silicon / Intel)** | ✅ Supported | Traffic-light inset (`42px`), `⌥⇧T` & `⌘ + Wheel` zoom, POSIX symlink install |
+| **Linux & Mobile / Tablet** | ✅ Supported | Full POSIX support; auto-vertical tree below `768px`, 1-finger pan, 2-finger pinch-zoom, bottom-sheet detail drawer |
+| **Dark & Light Themes** | ✅ Adaptive | Follows DSH `--dsw-alias-*` CSS tokens with light/dark contrast tuning |
+
+---
+
+## 📚 Technical Reference (Expandable · Optimized for AI Agents)
+
+<details>
+<summary><b>🤖 Machine-Readable Quick Spec (For AI Agents & Automated Evaluators)</b></summary>
+
+> See [**`llms.txt`**](./llms.txt) for full capability triggers & all 19 HTTP API routes, and [**`AGENTS.md`**](./AGENTS.md) for engineering invariants & verification commands.
+
+| Field | Value |
+| :--- | :--- |
+| **Package / Plugin ID** | `dsh-intent-tree` |
+| **Version** | `0.5.0` |
+| **DSH Engine Range** | `>=0.2.0-rc.2 <0.5.0-0` |
+| **Node.js Engine** | `>=22.0.0` (Pure ESM) |
+| **Runtime Dependencies** | `0` (Zero third-party npm packages; optional peer `@deepseek-ai/cordis >=4.0.0 <5.0.0`) |
+| **Host Cordis Contract** | `lib/index.js` (`export const inject = []`, lazy optional `ctx.inject` for `sessions`, `sessionQuery`, `sessionData`, `sessionPersistence`, `llm`, `auxiliaryModel`, `connection`, `webServer`) |
+| **Client UI Slots** | `client.js` → `shell.overlay`, `conversation.view`, `conversation.input.right` |
+| **HTTP API Prefix** | `/dsh-intent-tree/*` (`/health`, `/sessions`, `/tree`, `/turn-raw`, `/analyze`, `/analyze/status`, `/analyze/stop`, `/node/update`, `/pin`, `/import`, `/settings`, `/model-info`, `/errors`, `/popout`, `/popout/topmost`, `/standalone`, `/bridge/stream`, `/bridge/state`, `/bridge/release`) |
+| **Storage & Security** | Read-only `.jsonl.zstd` logs; local atomic store `$DSH_HOME/data/dsh-intent-tree/`; zero telemetry; loopback-only 256-bit pop-out tokens |
+| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz` |
+| **Test Suite** | `npm test` (`11/11` passing via `node --test test/*.test.mjs`) |
+
+</details>
+
+<details>
+<summary><b>⌨️ Shortcuts & Ergonomics</b></summary>
+
+| Action | Trigger |
+| :--- | :--- |
+| Toggle Overlay | `Alt+Shift+T` (macOS: `⌥⇧T`) / floating pill / composer `🌳 树` button |
+| Hide / Restore Pill | Click `×` on pill, top-bar visibility toggle, or **right-click** composer `🌳 树` |
+| Search / Step Turns / Layered Close | `/` focuses search, `[` / `]` steps turns, `Esc` dismisses modal → drawer → fullscreen → overlay |
+| Pan & Anchor Zoom | Drag canvas or wheel pan; `Ctrl + Wheel` (macOS: `⌘ + Wheel`) or `- / +` (`22%–150%`) |
+| Orientation & Views | Toggle `⇄ Horizontal / ⇅ Vertical`, `Tree / List`, and `30%–100%` opacity |
+| Pop-Out & Fullscreen | `↗ 跨屏浮窗` detaches OS window (Windows `📌 Always-On-Top`); `⛶ 全屏` toggles crisp fullscreen |
+
+</details>
+
+<details>
+<summary><b>🏗️ Architecture Diagram & Privacy Guarantees</b></summary>
+
+```mermaid
+flowchart LR
+  A["dsh-session\nImmutable Event Stream\n(compaction + timeline_tasks)"] -->|Read-Only 4-Tier| B["lib/extractor.js\nTF-IDF Main/Side + Pin Guard\nTask Tree Sync + Health Stats"]
+  B --> C["lib/store.js\nAtomic Local Store\n$DSH_HOME/data/dsh-intent-tree"]
+  B --> D["lib/analyzer.js\nIsolated Sidecar LLM\n(ctx.llm / auxiliaryModel)"]
+  D --> C
+  C --> E["lib/index.js\n/dsh-intent-tree/* HTTP API\nLRU Cache + DSH Auth + SSE Bridge"]
+  E <--> F["client.js\nOverlay / Native Tab / Vertical\n+ Standalone Pop-Out (mini-react)"]
+  F -->|Quote / Draft / inspectCall| G["DSH Composer & Trajectory"]
+```
+
+* **Zero Context Pollution**: Opening a session runs zero-token local parsing only; sidecar LLM calls are opt-in and completely isolated from main chat & built-in subagent model settings.
+* **Resumable Batching**: 100+ turn sessions persist incrementally every batch (6 turns); stop and resume anytime without burning duplicate tokens.
+* **Local-Only Security**: Protected by DSH native auth & same-origin checks; pop-out tokens are loopback-only and never expose DSH master cookies; zero external telemetry.
+
+</details>
+
+---
+
+## 🛠️ Development, Tests & License
 
 ```bash
-npm test
+npm test   # Runs all 11 unit & integration tests (node --test test/*.test.mjs)
 ```
 
-## License
+* Issues & feature requests: [GitHub Issues](https://github.com/chenlaoer288/dsh-intent-tree/issues) · Contributor & coding-agent guide: [`AGENTS.md`](./AGENTS.md) · Full release history: [`CHANGELOG.md`](./CHANGELOG.md).
 
-[MIT](./LICENSE) © 2026 [chenlaoer288](https://github.com/chenlaoer288)
+**License**: [MIT](./LICENSE) © 2026 [chenlaoer288](https://github.com/chenlaoer288)

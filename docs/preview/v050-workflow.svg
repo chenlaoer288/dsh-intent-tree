@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 410" width="1200" height="410" fill="none">
+  <defs>
+    <linearGradient id="wbg" x1="0" y1="0" x2="1200" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090d1a"/>
+      <stop offset="50%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#13162b"/>
+    </linearGradient>
+    <pattern id="wdots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#94a3b8" fill-opacity="0.14"/>
+    </pattern>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="410" rx="16" fill="url(#wbg)"/>
+  <rect width="1200" height="410" rx="16" fill="url(#wdots)"/>
+  <rect x="1" y="1" width="1198" height="408" rx="15" stroke="#334155" stroke-opacity="0.6" stroke-width="1.4"/>
+
+  <!-- Header -->
+  <text x="36" y="42" font-family="'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="18" font-weight="800" fill="#f8fafc">v0.5.0 长会话无损治理闭环 · From 100+ Turns to Zero-Drift Handoff</text>
+  <text x="36" y="64" font-family="'PingFang SC', 'Microsoft YaHei', -apple-system, sans-serif" font-size="12" fill="#94a3b8">只读 DSH 不可变事件流 → 零成本预解析与锚点守卫 → 独立旁路模型深度提炼 → 锯齿雷达与回读握手交接</text>
+
+  <!-- Stage 1 -->
+  <g transform="translate(36, 90)">
+    <rect width="250" height="226" rx="14" fill="#131c31" stroke="#3b82f6" stroke-opacity="0.65" stroke-width="1.5"/>
+    <rect x="0" y="0" width="250" height="36" rx="14" fill="#1d4ed8" fill-opacity="0.22"/>
+    <text x="16" y="23" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#93c5fd">01 · 只读多源采集（0ms 热缓存）</text>
+
+    <rect x="14" y="48" width="222" height="38" rx="8" fill="#0f172a" stroke="#334155"/>
+    <text x="24" y="65" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#e2e8f0">📜 会话不可变事件流</text>
+    <text x="24" y="80" font-family="ui-monospace, monospace" font-size="9.5" fill="#94a3b8">turn/* · compaction/summary · usage</text>
+
+    <rect x="14" y="96" width="222" height="38" rx="8" fill="#0f172a" stroke="#0ea5e9" stroke-opacity="0.5"/>
+    <text x="24" y="113" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#7dd3fc">🌿 官方任务树同步 (DSH 0.4)</text>
+    <text x="24" y="128" font-family="ui-monospace, monospace" font-size="9.5" fill="#94a3b8">timeline_tree / timeline_tasks</text>
+
+    <rect x="14" y="144" width="222" height="38" rx="8" fill="#0f172a" stroke="#334155"/>
+    <text x="24" y="161" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#e2e8f0">🧠 本地 TF-IDF 主/支线分类</text>
+    <text x="24" y="176" font-family="'PingFang SC', sans-serif" font-size="9.5" fill="#94a3b8">0 Token 秒出图 · 4 级服务优雅降级</text>
+
+    <text x="16" y="207" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#60a5fa">LRU Hot Cache · Read-Only Logs</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="288" y1="203" x2="322" y2="203" stroke="#60a5fa" stroke-width="2.2" marker-end="url(#arrBlue)"/>
+
+  <!-- Stage 2 -->
+  <g transform="translate(328, 90)">
+    <rect width="260" height="226" rx="14" fill="#1e1a16" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1.5"/>
+    <rect x="0" y="0" width="260" height="36" rx="14" fill="#d97706" fill-opacity="0.22"/>
+    <text x="16" y="23" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#fcd34d">02 · 锚点守卫 &amp; 独立旁路审计</text>
+
+    <rect x="14" y="48" width="232" height="44" rx="8" fill="#15120f" stroke="#f59e0b" stroke-opacity="0.55"/>
+    <text x="24" y="65" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#fde68a">📌 原意锚点守卫（零成本先检）</text>
+    <text x="24" y="82" font-family="'PingFang SC', sans-serif" font-size="9.5" fill="#d6d3d1">节点钉选 / 全局约束 → 压缩遗漏即亮红灯</text>
+
+    <rect x="14" y="102" width="232" height="52" rx="8" fill="#15120f" stroke="#fb923c" stroke-opacity="0.5"/>
+    <text x="24" y="119" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#fdba74">⚡ 旁路 LLM 提炼 &amp; 压缩审计</text>
+    <text x="24" y="135" font-family="ui-monospace, monospace" font-size="9.3" fill="#cbd5e1">ctx.llm / ctx.auxiliaryModel (独立隔离)</text>
+    <text x="24" y="148" font-family="'PingFang SC', sans-serif" font-size="9.3" fill="#a8a29e">思考模型 max-tokens 截断自动降档续跑</text>
+
+    <rect x="14" y="164" width="232" height="32" rx="8" fill="#15120f" stroke="#334155"/>
+    <text x="24" y="184" font-family="'PingFang SC', sans-serif" font-size="10.5" fill="#fca5a5">保真度 0~100 分 · 遗漏原文 &amp; 偏差告警</text>
+
+    <text x="16" y="213" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#fbbf24">Zero Context Pollution · Atomic Store</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="590" y1="203" x2="624" y2="203" stroke="#fbbf24" stroke-width="2.2" marker-end="url(#arrAmber)"/>
+
+  <!-- Stage 3 -->
+  <g transform="translate(630, 90)">
+    <rect width="254" height="226" rx="14" fill="#17162a" stroke="#8b5cf6" stroke-opacity="0.65" stroke-width="1.5"/>
+    <rect x="0" y="0" width="254" height="36" rx="14" fill="#7c3aed" fill-opacity="0.22"/>
+    <text x="16" y="23" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#c4b5fd">03 · 可视化透视 &amp; 精准操作</text>
+
+    <!-- Mini Sawtooth Chart Graphic -->
+    <rect x="14" y="48" width="226" height="62" rx="8" fill="#0f1020" stroke="#4c1d95" stroke-opacity="0.6"/>
+    <text x="24" y="64" font-family="'PingFang SC', sans-serif" font-size="10.5" font-weight="700" fill="#ddd6fe">📈 上下文水位锯齿雷达（可点击跳轮）</text>
+    <rect x="24" y="92" width="12" height="10" rx="2" fill="#3b82f6"/>
+    <rect x="40" y="84" width="12" height="18" rx="2" fill="#3b82f6"/>
+    <rect x="56" y="75" width="12" height="27" rx="2" fill="#6366f1"/>
+    <rect x="72" y="69" width="12" height="33" rx="2" fill="#f59e0b"/>
+    <line x1="89" y1="68" x2="89" y2="103" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <rect x="95" y="91" width="12" height="11" rx="2" fill="#10b981"/>
+    <rect x="111" y="82" width="12" height="20" rx="2" fill="#3b82f6"/>
+    <rect x="127" y="74" width="12" height="28" rx="2" fill="#8b5cf6"/>
+    <rect x="143" y="69" width="12" height="33" rx="2" fill="#f59e0b"/>
+    <line x1="160" y1="68" x2="160" y2="103" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <rect x="166" y="88" width="10" height="14" rx="2" fill="#10b981"/>
+    <rect x="180" y="80" width="10" height="22" rx="2" fill="#3b82f6"/>
+    <text x="195" y="96" font-family="ui-monospace, monospace" font-size="8.5" fill="#34d399">97% hit</text>
+
+    <rect x="14" y="118" width="226" height="36" rx="8" fill="#0f1020" stroke="#334155"/>
+    <text x="24" y="135" font-family="'PingFang SC', sans-serif" font-size="11" font-weight="700" fill="#e2e8f0">🔍 无损原文 + 🎯 跳至轨迹 + ✏️ 编辑</text>
+    <text x="24" y="149" font-family="ui-monospace, monospace" font-size="9" fill="#94a3b8">/turn-raw · inspectCall(callId)</text>
+
+    <rect x="14" y="162" width="226" height="34" rx="8" fill="#0f1020" stroke="#334155"/>
+    <text x="24" y="183" font-family="'PingFang SC', sans-serif" font-size="10.5" fill="#c4b5fd">🪟 跨屏浮窗 · ⛶ 全屏 · ⇅ 手机竖屏</text>
+
+    <text x="16" y="213" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#a78bfa">Horizontal / Vertical · Touch Pinch</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="886" y1="203" x2="920" y2="203" stroke="#34d399" stroke-width="2.2" marker-end="url(#arrGreen)"/>
+
+  <!-- Stage 4 -->
+  <g transform="translate(926, 90)">
+    <rect width="238" height="226" rx="14" fill="#10211d" stroke="#10b981" stroke-opacity="0.7" stroke-width="1.5"/>
+    <rect x="0" y="0" width="238" height="36" rx="14" fill="#059669" fill-opacity="0.24"/>
+    <text x="16" y="23" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#6ee7b7">04 · 无损召回 &amp; 回读握手</text>
+
+    <rect x="14" y="48" width="210" height="58" rx="8" fill="#0a1714" stroke="#10b981" stroke-opacity="0.5"/>
+    <text x="24" y="65" font-family="'PingFang SC', sans-serif" font-size="11.5" font-weight="700" fill="#a7f3d0">📦 跨会话交接包 (Handoff)</text>
+    <text x="24" y="81" font-family="ui-monospace, monospace" font-size="9" fill="#6ee7b7">G-01 主线 · C-xx 锚点 · Q-xx 缺口</text>
+    <text x="24" y="96" font-family="'PingFang SC', sans-serif" font-size="9.5" fill="#cbd5e1">新 AI 先复述确认 READY 再开工</text>
+
+    <rect x="14" y="114" width="210" height="38" rx="8" fill="#0a1714" stroke="#334155"/>
+    <text x="24" y="131" font-family="'PingFang SC', sans-serif" font-size="11" font-weight="700" fill="#e2e8f0">📎 单/多选/跨会话 Quote 召回</text>
+    <text x="24" y="145" font-family="ui-monospace, monospace" font-size="9" fill="#94a3b8">原生 Quote 块 / SSE 跨窗回填</text>
+
+    <rect x="14" y="160" width="210" height="36" rx="8" fill="#0a1714" stroke="#334155"/>
+    <text x="24" y="177" font-family="'PingFang SC', sans-serif" font-size="10.5" font-weight="700" fill="#e2e8f0">💾 .intent-tree.json 导入/导出</text>
+    <text x="24" y="190" font-family="'PingFang SC', sans-serif" font-size="9" fill="#94a3b8">无损迁移锚点、编辑记录与审查报告</text>
+
+    <text x="16" y="213" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#34d399">Zero-Drift Session Continuity</text>
+  </g>
+
+  <!-- Footer Strip -->
+  <rect x="36" y="336" width="1128" height="48" rx="11" fill="#111827" stroke="#334155" stroke-opacity="0.7"/>
+  <text x="54" y="365" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#e2e8f0">🔐 安全与架构基线：</text>
+  <text x="180" y="365" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#94a3b8">零第三方依赖 (0 npm deps)  ·  全路由 DSH 原生鉴权 + 同源守卫  ·  跨屏浮窗仅限 Loopback 作用域 Token  ·  不修改原始 .jsonl.zstd</text>
+</svg>
