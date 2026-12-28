@@ -4,13 +4,26 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      include_macos_arm64:
+        description: "Also run macOS arm64 (macos-15) in addition to macos-15-intel"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Use macos-15-intel (x64) by default to avoid GitHub's congested macOS arm64 runner queue;
+        # dsh-intent-tree is 100% pure ESM with zero native addons, so POSIX/darwin behavior is identical.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         node: [22]
     runs-on: ${{ matrix.os }}
     steps:
@@ -33,3 +46,132 @@ jobs:
         run: npm test
       - name: Verify npm pack manifest
         run: npm pack --dry-run
+
+  test-macos-arm64:
+    name: test (macos-15 arm64, node 22)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_macos_arm64 }}
+    timeout-minutes: 20
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run test suite
+        run: npm test
+
+  notify-on-result:
+    name: GitHub CI Alert Notification
+    needs: [test]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: read
+    steps:
+      - name: Notify owner on CI failure or auto-close on recovery
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const sha = context.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const labelName = "ci-alert";
+
+            // Ensure label exists
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: labelName });
+            } catch {
+              try {
+                await github.rest.issues.createLabel({
+                  owner,
+                  repo,
+                  name: labelName,
+                  color: "d93f0b",
+                  description: "Automated GitHub Actions CI failure / runner alert",
+                });
+              } catch { /* ignore race */ }
+            }
+
+            const { data: openAlerts } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: "open",
+              labels: labelName,
+              per_page: 10,
+            });
+
+            const testResult = "${{ needs.test.result }}";
+
+            if (testResult === "success") {
+              for (const issue of openAlerts) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `✅ **CI 已恢复全绿**（Linux / Windows / macOS 全部通过）\n\n- 提交: \`${sha}\`\n- 运行记录: ${runUrl}\n\n本告警 Issue 已自动关闭。`,
+                });
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  state: "closed",
+                });
+              }
+              return;
+            }
+
+            // Inspect each matrix job to separate real code errors from GitHub runner infra issues
+            const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun({
+              owner,
+              repo,
+              run_id: context.runId,
+              per_page: 50,
+            });
+
+            const testJobs = (jobsData.jobs || []).filter((j) => j.name !== "GitHub CI Alert Notification");
+            const rows = testJobs.map((j) => {
+              const icon = j.conclusion === "success" ? "✅" : j.conclusion === "cancelled" ? "⚠️" : "❌";
+              const kind = j.conclusion === "success"
+                ? "通过"
+                : (!j.runner_name || j.conclusion === "cancelled")
+                  ? "GitHub Runner 排队/基础设施中断（非代码错误）"
+                  : "代码或测试失败";
+              return `| ${j.name} | ${icon} \`${j.conclusion || j.status}\` | ${j.runner_name || "*(未分配)*"} | ${kind} |`;
+            });
+
+            const failedNames = testJobs
+              .filter((j) => j.conclusion !== "success")
+              .map((j) => j.name)
+              .join(", ") || "CI";
+
+            const body = [
+              `@${owner} GitHub Actions CI 在提交 \`${sha}\` 上未全绿（总体状态: \`${testResult}\`），请查看：`,
+              "",
+              `| Job | 状态 | Runner | 初步判因 |`,
+              `| :--- | :---: | :--- | :--- |`,
+              ...rows,
+              "",
+              `- **Workflow 运行详情 / 一键重试**: ${runUrl}`,
+              `- **触发事件**: \`${context.eventName}\` on \`${context.ref}\``,
+              "",
+              `> 说明：一旦后续提交或重新运行全绿，本 Issue 会自动回复并关闭。`,
+            ].join("\n");
+
+            if (openAlerts.length > 0) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: openAlerts[0].number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner,
+                repo,
+                title: `[CI 告警] ${failedNames} 异常 (${sha})`,
+                body,
+                labels: [labelName],
+              });
+            }

@@ -99,7 +99,7 @@ function detectDshVersion(profileDir) {
 function copyDirClean(src, dst) {
   fs.rmSync(dst, { recursive: true, force: true });
   fs.mkdirSync(dst, { recursive: true });
-  const keep = ["lib", "scripts", "docs", "client.js", "cordis.patch.yml", "package.json", "screenshots.json", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE"];
+  const keep = ["lib", "scripts", "docs", "client.js", "cordis.patch.yml", "package.json", "screenshots.json", "README.md", "README.en.md", "CHANGELOG.md", "llms.txt", "AGENTS.md", "LICENSE"];
   for (const item of keep) {
     const from = path.join(src, item);
     if (!fs.existsSync(from)) continue;
