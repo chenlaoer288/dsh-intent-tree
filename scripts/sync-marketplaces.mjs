@@ -102,13 +102,16 @@ async function ensureForkBranchCommit({ upstreamOwner, upstreamRepo, filePath, b
   // 2. Sync fork main with upstream (best effort)
   await gh("POST", `/repos/${OWNER}/${upstreamRepo}/merge-upstream`, { branch: "main" });
 
-  // 3. Create or update branch on fork pointing to baseSha
+  // 3. Check if fork branch already exists and already has identical content (avoids force-resetting an open PR!)
   const refCheck = await gh("GET", `/repos/${OWNER}/${upstreamRepo}/git/ref/heads/${branchName}`);
   if (refCheck.ok) {
-    await gh("PATCH", `/repos/${OWNER}/${upstreamRepo}/git/refs/heads/${branchName}`, {
-      sha: baseSha,
-      force: true,
-    });
+    const curForkFile = await gh("GET", `/repos/${OWNER}/${upstreamRepo}/contents/${filePath}?ref=${encodeURIComponent(branchName)}`);
+    if (curForkFile.ok && curForkFile.data?.content) {
+      const forkText = Buffer.from(curForkFile.data.content, "base64").toString("utf8");
+      if (forkText.replace(/\r\n/g, "\n").trim() === newContent.replace(/\r\n/g, "\n").trim()) {
+        return { skipped: false, branchName, commitSha: refCheck.data?.object?.sha?.slice(0, 7) || "", reused: true };
+      }
+    }
   } else {
     const mk = await gh("POST", `/repos/${OWNER}/${upstreamRepo}/git/refs`, {
       ref: `refs/heads/${branchName}`,
