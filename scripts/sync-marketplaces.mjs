@@ -247,13 +247,94 @@ async function syncDshPluginRadar() {
   return { market: "AdamPlatin123/dsh-plugin-radar", ...prep, ...pr };
 }
 
+async function syncBlueWhaleHarness() {
+  const upstreamOwner = "leenkcool";
+  const upstreamRepo = "Blue-Whale-Harness";
+  const issueUrl = `https://github.com/${upstreamOwner}/${upstreamRepo}/issues/new?template=catalog-intake.yml`;
+
+  // 1. Check if already indexed in repos.txt
+  const reposFile = await gh("GET", `/repos/${upstreamOwner}/${upstreamRepo}/contents/repos.txt?ref=main`);
+  if (reposFile.ok && reposFile.data?.content) {
+    const raw = Buffer.from(reposFile.data.content, "base64").toString("utf8");
+    if (raw.toLowerCase().includes(`${OWNER}/${REPO}`.toLowerCase())) {
+      return { market: `${upstreamOwner}/${upstreamRepo}`, skipped: true, reason: "already-in-repos.txt" };
+    }
+  }
+
+  // 2. Check if an intake issue for this repo already exists
+  const q = encodeURIComponent(`repo:${upstreamOwner}/${upstreamRepo} is:issue "${OWNER}/${REPO}"`);
+  const existing = await gh("GET", `/search/issues?q=${q}`);
+  if (existing.ok && existing.data?.total_count > 0) {
+    const first = existing.data.items[0];
+    return {
+      market: `${upstreamOwner}/${upstreamRepo}`,
+      status: "already-open",
+      prUrl: first.html_url,
+      number: first.number,
+    };
+  }
+
+  if (dryRun) return { market: `${upstreamOwner}/${upstreamRepo}`, status: "dry-run", compareUrl: issueUrl };
+
+  const body = [
+    `### 仓库地址（owner/repo 或完整 URL）`,
+    "",
+    `${OWNER}/${REPO}`,
+    "",
+    `### 分类（dshCategory）`,
+    "",
+    `session`,
+    "",
+    `### 是否为 DeepSeek Harness 插件（含 cordis.patch.yml）`,
+    "",
+    `是（含 cordis.patch.yml）`,
+    "",
+    `### 中文简介（intentZh）`,
+    "",
+    `DeepSeek Harness 长会话原意进程树与压缩保真度审计插件（v${VERSION}，适配 DSH 0.2~0.4）：主/支线自动梳理、融合官方任务树与分段进度条、原意锚点防遗忘、压缩保真审计、回读握手交接包、上下文锯齿雷达、无损原文透视、跨屏独立浮窗与手机竖屏，零第三方依赖。`,
+    "",
+    `### 英文简介（intentEn）`,
+    "",
+    `Intent & Compaction Audit Workflow Tree for DeepSeek Harness (v${VERSION}, DSH 0.2-0.4): mainline/side-branch tree, official timeline_tasks sync, pinned intent anchors, compaction audit, read-back handshake handoff, verbatim peek, pop-out window & mobile vertical view.`,
+    "",
+    `### 主要语言（可选）`,
+    "",
+    `JavaScript`,
+    "",
+    `### 备注（可选）`,
+    "",
+    `MIT 开源，零运行时依赖，提供 Release v${VERSION} tarball 与 llms.txt / AGENTS.md。`,
+  ].join("\n");
+
+  const created = await gh("POST", `/repos/${upstreamOwner}/${upstreamRepo}/issues`, {
+    title: `收录请求：${OWNER}/${REPO}`,
+    body,
+    labels: ["catalog-intake"],
+  });
+  if (created.ok) {
+    return {
+      market: `${upstreamOwner}/${upstreamRepo}`,
+      status: "created",
+      prUrl: created.data.html_url,
+      number: created.data.number,
+    };
+  }
+  return {
+    market: `${upstreamOwner}/${upstreamRepo}`,
+    status: "manual-required",
+    httpStatus: created.status,
+    error: created.data?.message || created.raw.slice(0, 200),
+    compareUrl: issueUrl,
+  };
+}
+
 async function main() {
   if (!TOKEN && !dryRun) {
     console.error("Missing MARKETPLACE_PR_TOKEN or GITHUB_TOKEN environment variable.");
     process.exit(1);
   }
   const results = [];
-  for (const fn of [syncAwesomeDshPlugin, syncDshPluginRadar]) {
+  for (const fn of [syncAwesomeDshPlugin, syncDshPluginRadar, syncBlueWhaleHarness]) {
     try {
       results.push(await fn());
     } catch (err) {
