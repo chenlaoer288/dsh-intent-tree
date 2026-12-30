@@ -9,11 +9,11 @@
 *把 50～200+ 轮长对话零成本梳理为主/支线结构树，透视每一次压缩遗漏的用户原意，融合官方任务树进度，支持跨屏置顶浮窗、一键 Quote 召回与带回读握手的零失真交接。*
 
 <p>
-  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/Release-v0.5.0-3b6cff?style=flat-square" alt="Release v0.5.0" /></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.x-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
+  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.1"><img src="https://img.shields.io/badge/Release-v0.5.1-3b6cff?style=flat-square" alt="Release v0.5.1" /></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.1--alpha-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22-10b981?style=flat-square" alt="Node.js >= 22" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-f59e0b?style=flat-square" alt="Zero Dependencies" />
-  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-11%2F11%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
+  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-12%2F12%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI%20Docs-llms.txt%20%7C%20AGENTS.md-8b5cf6?style=flat-square" alt="llms.txt & AGENTS.md" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -175,8 +175,8 @@ node scripts/install.mjs --profile web --copy
 ### 方式二：通过官方 `dsh plugin` CLI 安装（仅 Web 端）
 
 ```bash
-# 直接从 v0.5.0 Release Tarball 安装（免 git clone）
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz
+# 直接从 v0.5.1 Release Tarball 安装（免 git clone）
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz
 
 # 或从本地目录安装
 dsh plugin --profile web add file:/path/to/dsh-intent-tree
@@ -198,7 +198,7 @@ node scripts/uninstall.mjs --purge-data # 移除插件并彻底清空本地分�
 
 | 维度 | 状态 | 说明 |
 | :--- | :---: | :--- |
-| **DeepSeek Harness `0.4.0-rc.1`** | ✅ 原生适配 | 完整适配 Cordis `4.3.0` / Node `24.22.3` / React 19、可选接入 `ctx.auxiliaryModel`、`timeline_tree`/`timeline_tasks` 官方任务树同步与 `inspectCall` 轨迹直达，`engines.dsh: ">=0.2.0-rc.2 <0.5.0-0"` |
+| **DeepSeek Harness `0.4.1-alpha.1` / `0.4.0-rc.2` / `0.4.0-rc.1`** | ✅ 原生适配 | 完整适配 Cordis `4.3.1-alpha.1`（`FiberError` / `isLive` 守卫与 `bail` 语义）/ Node `24.22.3` / React 19、`ctx.auxiliaryModel`、`timeline_tree`/`timeline_tasks` 官方任务树同步、`inspectCall` 轨迹直达、动态下调 `max-tokens` 上限感知、新版自动审查错误码本地化与会话模式显示，`engines.dsh: ">=0.2.0-rc.2 <0.5.0-0"` |
 | **DeepSeek Harness `0.3.0-rc.x`** | ✅ 完整验证 | 适配 `webServer.auth` + `connection.admit()`、`sessionData`、`insertQuote(text, summary)`、`tool/ptc-dispatch`、`todo/write`、`session/title` |
 | **DeepSeek Harness `0.2.0 ~ 0.2.3`** | ✅ 兼容兜底 | 四级会话读取兜底（`sessionQuery` → `sessions` → `sessionData` → `sessionPersistence`）与四级输入框回填兜底 |
 | **Windows 10/11（Desktop & Web）** | ✅ 完整支持 | 自动避让 Electron 顶部无边框标题栏（`44px`）；跨屏浮窗原生支持 **`📌 窗口置顶`**；安装脚本使用 Junction 零管理员权限 |
@@ -218,16 +218,16 @@ node scripts/uninstall.mjs --purge-data # 移除插件并彻底清空本地分�
 | Field | Value |
 | :--- | :--- |
 | **Package / Plugin ID** | `dsh-intent-tree` (`原意进程树`) |
-| **Current Version** | `0.5.0` |
-| **DSH Compatibility** | `>=0.2.0-rc.2 <0.5.0-0` (Verified: `0.4.0-rc.1`, `0.3.0-rc.x`, `0.2.2-rc.5`) |
+| **Current Version** | `0.5.1` |
+| **DSH Compatibility** | `>=0.2.0-rc.2 <0.5.0-0` (Verified: `0.4.1-alpha.1`, `0.4.0-rc.2`, `0.4.0-rc.1`, `0.3.0-rc.x`, `0.2.2-rc.5`) |
 | **Node.js Engine** | `>=22.0.0` (Pure ESM) |
 | **Runtime Dependencies** | `0` (Zero third-party npm packages; optional peer `@deepseek-ai/cordis >=4.0.0 <5.0.0`) |
 | **Host Cordis Contract** | `lib/index.js` (`export const inject = []`, lazy optional `ctx.inject` for `sessions`, `sessionQuery`, `sessionData`, `sessionPersistence`, `llm`, `auxiliaryModel`, `connection`, `webServer`) |
 | **Client UI Slots** | `client.js` → `shell.overlay`, `conversation.view`, `conversation.input.right` |
 | **HTTP API Prefix** | `/dsh-intent-tree/*` (`/health`, `/sessions`, `/tree`, `/turn-raw`, `/analyze`, `/analyze/status`, `/analyze/stop`, `/node/update`, `/pin`, `/import`, `/settings`, `/model-info`, `/errors`, `/popout`, `/popout/topmost`, `/standalone`, `/bridge/stream`, `/bridge/state`, `/bridge/release`) |
 | **Storage & Privacy** | Read-only `.jsonl.zstd` logs; atomic local store `$DSH_HOME/data/dsh-intent-tree/`; zero external telemetry; loopback-only 256-bit popout token |
-| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz` |
-| **Verification Command** | `npm test` (`11/11` passing via `node --test test/*.test.mjs`) |
+| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz` |
+| **Verification Command** | `npm test` (`12/12` passing via `node --test test/*.test.mjs`) |
 
 </details>
 
@@ -271,7 +271,7 @@ flowchart LR
 ## 🛠️ 开发、测试与开源协议
 
 ```bash
-npm test   # 运行全部 11 项单元与集成测试（node --test test/*.test.mjs）
+npm test   # 运行全部 12 项单元与集成测试（node --test test/*.test.mjs）
 ```
 
 * 发现 Bug 或有新功能建议？欢迎提交 [GitHub Issue](https://github.com/chenlaoer288/dsh-intent-tree/issues)，也欢迎参考 [`AGENTS.md`](./AGENTS.md) 参与贡献。

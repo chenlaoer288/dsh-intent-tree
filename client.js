@@ -1260,6 +1260,7 @@
   font-weight: 500;
   cursor: grab;
   user-select: none;
+  -webkit-user-select: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
   font-variant-numeric: tabular-nums;
 }
@@ -1296,6 +1297,8 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   opacity: 0.72;
   transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
 }
@@ -1467,7 +1470,7 @@
   flex-shrink: 0;
   flex-wrap: wrap;
 }
-.dit-topbar.draggable { cursor: grab; user-select: none; }
+.dit-topbar.draggable { cursor: grab; user-select: none; -webkit-user-select: none; }
 .dit-topbar.draggable:active { cursor: grabbing; }
 .dit-grip {
   display: inline-flex;
@@ -1478,6 +1481,7 @@
   padding: 0 2px;
   cursor: grab;
   user-select: none;
+  -webkit-user-select: none;
 }
 .dit-opacity-wrap {
   display: inline-flex;
@@ -1631,6 +1635,7 @@
   background-size: 18px 18px;
   cursor: grab;
   user-select: none;
+  -webkit-user-select: none;
   touch-action: none;
 }
 .dit-canvas-wrap.panning { cursor: grabbing; }
@@ -2195,6 +2200,8 @@
   color: var(--dsw-alias-label-secondary, #9aa4b8);
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .dit-input-trigger:hover {
   background: var(--dsw-alias-bg-hover, rgba(148,163,184,0.14));
@@ -3779,6 +3786,13 @@
                   h("span", { style: { overflow: "hidden", textOverflow: "ellipsis" } }, tree?.mainlineGoal || "点击设定项目主线目标")
                 ),
 
+            tree?.sessionMode?.label
+              ? h("span", {
+                  className: "dit-stat-pill",
+                  title: `当前 DSH 会话模式：${tree.sessionMode.label} (${tree.sessionMode.id})`,
+                  style: { color: "#38bdf8", border: "1px solid rgba(56,189,248,0.28)" },
+                }, tree.sessionMode.label)
+              : null,
             h("span", { className: "dit-stat-pill" }, `共 ${stats.totalTurns || 0} 轮`),
             h("span", { className: "dit-stat-pill", style: { color: "var(--dit-accent-text, #7c9bff)" } }, `主线 ${stats.mainTurns || 0}`),
             h("span", { className: "dit-stat-pill", style: { color: "#a78bfa" } }, `支线 ${stats.sideTurns || 0}`),
@@ -3813,6 +3827,13 @@
                   title: "点击只看已钉选的原意锚点",
                   onClick: () => setFilter((f) => (f === "pinned" ? "all" : "pinned")),
                 }, `📌 锚点 ${tree.pins.length}`)
+              : null,
+            (tree?.contextHealth?.truncatedTurnsCount || 0) > 0
+              ? h("span", {
+                  className: "dit-stat-pill",
+                  style: { color: "#fb923c" },
+                  title: "会话中存在输出触达 Token 上限（或 DSH 自动下调输出上限）的轮次",
+                }, `上限截断 ${tree.contextHealth.truncatedTurnsCount}`)
               : null,
             stats.openIssuesCount > 0
               ? h("span", { className: "dit-stat-pill", style: { color: "#f87171" } }, `待解 ${stats.openIssuesCount}`)

@@ -30,7 +30,7 @@ const flag = (k, def) => {
   return v && !v.startsWith("--") ? v : def;
 };
 
-const VERSION = String(flag("--version", pkg.version || "0.5.0")).replace(/^v/, "").trim();
+const VERSION = String(flag("--version", pkg.version || "0.5.1")).replace(/^v/, "").trim();
 const OWNER = "chenlaoer288";
 const REPO = "dsh-intent-tree";
 const TOKEN = String(process.env.MARKETPLACE_PR_TOKEN || process.env.GITHUB_TOKEN || "").trim();
@@ -39,9 +39,9 @@ const TARBALL_URL = `https://github.com/${OWNER}/${REPO}/releases/download/v${VE
 const ICON_URL = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/docs/icon.png`;
 
 const DESC_EN =
-  "Turn long sessions into a horizontal/vertical mainline & side-branch summary tree with DSH 0.4.0 official task-tree sync, segmented progress bar, trajectory jump, pinned intent anchors, compaction fidelity audit, handshake handoff pack, verbatim peek, and JSON snapshot import/export.";
+  "Turn long sessions into a horizontal/vertical mainline & side-branch summary tree for DSH 0.2–0.4 (verified on 0.4.0-rc.2 & 0.4.1-alpha.1): official task-tree sync, segmented progress bar, trajectory jump, pinned intent anchors, compaction fidelity audit, handshake handoff pack, verbatim peek, and JSON snapshot import/export.";
 const DESC_ZH =
-  "将百轮长会话提炼为横向/竖向主支线原意进程树，适配 DSH 0.4.0 并融合官方任务树与分段进度条，支持轨迹定位、原意锚点防遗忘守护、压缩保真度审计、回读握手交接包、无损原文透视、JSON 快照导入导出与跨屏独立浮窗。";
+  "将百轮长会话提炼为横向/竖向主支线原意进程树，适配 DSH 0.4.0-rc.2 / 0.4.1-alpha.1（Cordis 4.3.1），融合官方任务树与分段进度条，支持轨迹定位、原意锚点防遗忘守护、压缩保真度审计、回读握手交接包、无损原文透视、JSON 快照导入导出与跨屏独立浮窗。";
 
 function buildAwesomeYaml() {
   return [

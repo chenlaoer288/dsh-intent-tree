@@ -4,6 +4,28 @@
 
 ---
 
+## [0.5.1] - 2026-12-30
+
+> GitHub Release: [v0.5.1](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.1)
+
+### 适配 (Compatibility — DeepSeek Harness `0.4.0-rc.2` & `0.4.1-alpha.1` / Cordis `4.3.1-alpha.1`)
+- **跟进 DeepSeek Harness `0.4.0-rc.2` 与 `0.4.1-alpha.1` 运行时与版本清单**：
+  - 将 `package.json` `dshTarget` 升级至 `"0.4.1-alpha.1"`，在 `dshTargets` 中补充 `"0.4.1-alpha.1"` 与 `"0.4.0-rc.2"`，`/health` 接口同步返回 `dshTarget: "0.4.1-alpha.1"`；
+  - **Cordis `4.3.1-alpha.1` 生命周期与事件安全加固**：全面兼容 Cordis 上游 `FiberError`（`NOT_LIVE` / `DISPOSED`）及 `fiber.isLive` / `fiber.isDisposed` 判定，热重载/卸载期间不再因非活跃 Fiber 注册副作用而抛异常；所有 `session/event` 监听显式返回 `undefined`，兼容 Cordis `4.3.1` `bail/serial` 返回 `false` 即中止的新语义。
+- **适配 DSH `0.4.1-alpha.1` 持久化 `max-tokens` 动态下调上限（`2026-12-23-max-tokens-lowered-cap`）**：
+  - 解析 `assistant/attempt`、`assistant/message` 与 `turn/end` 中 DSH 下调后的真实输出上限 `reason.maxTokens`，在节点待决事项、子栏「上限截断」徽章及健康雷达中明确提示；
+  - 旁路模型 `callSidecarJson` 智能重试同步感知下调后的真实上限，避免重复请求超出窗口余量的 `maxTokens` 导致二次截断。
+- **适配 DSH `0.4.1-alpha.1` 新版自动权限审查（Auto-Review）与会话模式**：
+  - 为 `AUTO_REVIEW_DENIED`、`AUTO_REVIEW_STOPPED`、`AUTO_REVIEW_USER_REJECTED`、`AUTO_PRESET_UNAVAILABLE`、`LOCAL_SHELL_INVALID_CONFIG`、`workspace/installation-directory` 提供本地化中文报错原因；
+  - 自动去重同轮连带中止的 `AUTO_REVIEW_STOPPED` 兄弟调用，避免单次审查拒绝虚高工具报错统计；
+  - 自动识别 `agent-preset/selected` 事件并在子栏展示当前 DSH 会话模式（智能体模式 / 聊天模式 / 传统模式 / 极简模式）。
+
+### 优化 (Improved)
+- **防误选交互打磨（对齐 DSH `0.4.1-alpha.1`）**：为悬浮胶囊 `.dit-pill`、隐藏按钮 `.dit-pill-hide`、输入框触发按钮 `.dit-input-trigger` 与顶栏补齐 `-webkit-user-select: none`，在聊天正文划词复制时绝不会被连带选中。
+- **新增自动化工程基础设施**：新增 `scripts/sync-marketplaces.mjs`、`release-sync-markets.yml`（发版自动同步插件市场 PR）及 CI 异常 `@owner` 自动告警与恢复自动关闭闭环。
+
+---
+
 ## [0.5.0] - 2026-12-28
 
 > GitHub Release: [v0.5.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.0)

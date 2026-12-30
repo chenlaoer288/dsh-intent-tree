@@ -5,13 +5,13 @@
 ## Canonical Metadata
 
 - **Package**: `dsh-intent-tree`
-- **Version**: `0.5.0`
+- **Version**: `0.5.1`
 - **Repository**: https://github.com/chenlaoer288/dsh-intent-tree
-- **Latest Release Tarball**: https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz
+- **Latest Release Tarball**: https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz
 - **License**: MIT
 - **Runtime Dependencies**: `0` (pure Node.js ESM + DSH host React; standalone popout uses bundled `lib/mini-react.js`)
 - **Node.js Engine**: `>=22.0.0`
-- **DeepSeek Harness Compatibility**: `>=0.2.0-rc.2 <0.5.0-0` (verified on `0.4.0-rc.1`, `0.3.0-rc.x`, `0.2.2-rc.5`; graceful fallbacks down to `0.2.0-rc.2`)
+- **DeepSeek Harness Compatibility**: `>=0.2.0-rc.2 <0.5.0-0` (verified on `0.4.1-alpha.1`, `0.4.0-rc.2`, `0.4.0-rc.1`, `0.3.0-rc.x`, `0.2.2-rc.5`; graceful fallbacks down to `0.2.0-rc.2`; Cordis `4.3.1-alpha.1` fiber liveness hardened)
 - **Supported Platforms**: Windows 10/11, macOS (Apple Silicon & Intel), Linux; Desktop (Electron), Web (`dsh web`), and Mobile/Tablet responsive vertical view
 - **Docs**: [README.md](./README.md) (Chinese), [README.en.md](./README.en.md) (English), [AGENTS.md](./AGENTS.md) (Coding Agent Guide), [CHANGELOG.md](./CHANGELOG.md)
 
@@ -47,7 +47,7 @@ node scripts/install.mjs --profile web --copy
 ### Web-Only via Official DSH CLI
 
 ```bash
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz
 ```
 
 ### Uninstall & Tests
@@ -55,7 +55,7 @@ dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/rel
 ```bash
 node scripts/uninstall.mjs              # Keep cached analysis under ~/.dsh/data/dsh-intent-tree
 node scripts/uninstall.mjs --purge-data # Remove plugin and all cached analysis
-npm test                                # Runs 11 unit & integration tests (node --test test/*.test.mjs)
+npm test                                # Runs 12 unit & integration tests (node --test test/*.test.mjs)
 ```
 
 After install, restart DeepSeek Harness. Open via `Alt+Shift+T` (Windows/Linux), `⌥⇧T` (macOS), the composer `🌳 树` button, the hideable floating pill, or the native `原意树` conversation tab.
@@ -125,5 +125,5 @@ All routes are served on DSH's local `webServer` under prefix `/dsh-intent-tree`
 - [client.js](./client.js): Full web UI (workflow tree canvas, list view, vertical mobile mode, 5-tab report center, handoff builder, SVG sawtooth radar, lossless turn peek, cross-window SSE sync)
 - [scripts/install.mjs](./scripts/install.mjs): Cross-platform Desktop & Web installer with automatic backup
 - [scripts/uninstall.mjs](./scripts/uninstall.mjs): Clean uninstaller with optional `--purge-data`
-- [test/intent-tree.test.mjs](./test/intent-tree.test.mjs): Comprehensive automated test suite (11 tests)
+- [test/intent-tree.test.mjs](./test/intent-tree.test.mjs): Comprehensive automated test suite (12 tests)
 - [screenshots.json](./screenshots.json): Raster screenshot index for `awesome-dsh-plugin` marketplace

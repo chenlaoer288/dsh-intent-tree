@@ -9,11 +9,11 @@
 *Turn 50–200+ turn AI sessions into an interactive Mainline vs. Side-Branch tree, audit every context compaction for lost user requirements, merge official DSH task trees, and hand off long sessions with a zero-drift Read-Back Handshake.*
 
 <p>
-  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/Release-v0.5.0-3b6cff?style=flat-square" alt="Release v0.5.0" /></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.x-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
+  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.1"><img src="https://img.shields.io/badge/Release-v0.5.1-3b6cff?style=flat-square" alt="Release v0.5.1" /></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.1--alpha-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22-10b981?style=flat-square" alt="Node.js >= 22" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-f59e0b?style=flat-square" alt="Zero Dependencies" />
-  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-11%2F11%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
+  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-12%2F12%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI%20Docs-llms.txt%20%7C%20AGENTS.md-8b5cf6?style=flat-square" alt="llms.txt & AGENTS.md" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -175,8 +175,8 @@ node scripts/install.mjs --profile web --copy
 ### Option 2: Official `dsh plugin` CLI (Web Profile Only)
 
 ```bash
-# Direct install from v0.5.0 Release Tarball (no git clone needed)
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz
+# Direct install from v0.5.1 Release Tarball (no git clone needed)
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz
 
 # Or from a local checkout
 dsh plugin --profile web add file:/path/to/dsh-intent-tree
@@ -198,7 +198,7 @@ node scripts/uninstall.mjs --purge-data # Remove plugin and delete ~/.dsh/data/d
 
 | Dimension | Status | Details |
 | :--- | :---: | :--- |
-| **DeepSeek Harness `0.4.0-rc.1`** | ✅ Verified | Cordis `4.3.0`, Node `24.22.3`, React 19, optional `ctx.auxiliaryModel`, `@deepseek-ai/dsh-timeline` sync, `inspectCall` trajectory jump (`engines.dsh: ">=0.2.0-rc.2 <0.5.0-0"`) |
+| **DeepSeek Harness `0.4.1-alpha.1` / `0.4.0-rc.2` / `0.4.0-rc.1`** | ✅ Verified | Cordis `4.3.1-alpha.1` (`FiberError`/`isLive` guard & `bail` semantics), Node `24.22.3`, React 19, optional `ctx.auxiliaryModel`, `@deepseek-ai/dsh-timeline` sync, `inspectCall` trajectory jump, lowered `max-tokens` cap awareness, localized Auto-Review errors & session mode badge (`engines.dsh: ">=0.2.0-rc.2 <0.5.0-0"`) |
 | **DeepSeek Harness `0.3.0-rc.x`** | ✅ Verified | `webServer.auth` + `connection.admit()`, `sessionData`, `insertQuote(text, summary)`, `tool/ptc-dispatch`, `todo/write`, `session/title` |
 | **DeepSeek Harness `0.2.0 – 0.2.3`** | ✅ Supported | 4-tier session read fallback (`sessionQuery` → `sessions` → `sessionData` → `sessionPersistence`) & 4-tier composer injection fallback |
 | **Windows 10/11 (Desktop & Web)** | ✅ Supported | Electron frameless titlebar inset (`44px`), native Windows **`📌 Always-On-Top`** pop-out, zero-privilege Junction install |
@@ -218,7 +218,7 @@ node scripts/uninstall.mjs --purge-data # Remove plugin and delete ~/.dsh/data/d
 | Field | Value |
 | :--- | :--- |
 | **Package / Plugin ID** | `dsh-intent-tree` |
-| **Version** | `0.5.0` |
+| **Version** | `0.5.1` |
 | **DSH Engine Range** | `>=0.2.0-rc.2 <0.5.0-0` |
 | **Node.js Engine** | `>=22.0.0` (Pure ESM) |
 | **Runtime Dependencies** | `0` (Zero third-party npm packages; optional peer `@deepseek-ai/cordis >=4.0.0 <5.0.0`) |
@@ -226,8 +226,8 @@ node scripts/uninstall.mjs --purge-data # Remove plugin and delete ~/.dsh/data/d
 | **Client UI Slots** | `client.js` → `shell.overlay`, `conversation.view`, `conversation.input.right` |
 | **HTTP API Prefix** | `/dsh-intent-tree/*` (`/health`, `/sessions`, `/tree`, `/turn-raw`, `/analyze`, `/analyze/status`, `/analyze/stop`, `/node/update`, `/pin`, `/import`, `/settings`, `/model-info`, `/errors`, `/popout`, `/popout/topmost`, `/standalone`, `/bridge/stream`, `/bridge/state`, `/bridge/release`) |
 | **Storage & Security** | Read-only `.jsonl.zstd` logs; local atomic store `$DSH_HOME/data/dsh-intent-tree/`; zero telemetry; loopback-only 256-bit pop-out tokens |
-| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.0/dsh-intent-tree-0.5.0.tgz` |
-| **Test Suite** | `npm test` (`11/11` passing via `node --test test/*.test.mjs`) |
+| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz` |
+| **Test Suite** | `npm test` (`12/12` passing via `node --test test/*.test.mjs`) |
 
 </details>
 
@@ -270,7 +270,7 @@ flowchart LR
 ## 🛠️ Development, Tests & License
 
 ```bash
-npm test   # Runs all 11 unit & integration tests (node --test test/*.test.mjs)
+npm test   # Runs all 12 unit & integration tests (node --test test/*.test.mjs)
 ```
 
 * Issues & feature requests: [GitHub Issues](https://github.com/chenlaoer288/dsh-intent-tree/issues) · Contributor & coding-agent guide: [`AGENTS.md`](./AGENTS.md) · Full release history: [`CHANGELOG.md`](./CHANGELOG.md).

@@ -721,10 +721,16 @@ test("DSH 0.3.0-rc.2 compatibility: webServer auth policy, connection.admit guar
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
 
-  // 4. package.json declares engines.dsh & 0.4.0-rc.1 target
+  // 4. package.json declares engines.dsh & 0.4.1-alpha.1 / 0.4.0-rc.2 targets
   const pkg = JSON.parse(await fsp.readFile(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.dshTarget, "0.4.0-rc.1");
-  assert.ok(Array.isArray(pkg.dshTargets) && pkg.dshTargets.includes("0.4.0-rc.1") && pkg.dshTargets.includes("0.3.0-rc.4"));
+  assert.equal(pkg.dshTarget, "0.4.1-alpha.1");
+  assert.ok(
+    Array.isArray(pkg.dshTargets)
+    && pkg.dshTargets.includes("0.4.1-alpha.1")
+    && pkg.dshTargets.includes("0.4.0-rc.2")
+    && pkg.dshTargets.includes("0.4.0-rc.1")
+    && pkg.dshTargets.includes("0.3.0-rc.4")
+  );
   assert.ok(pkg.engines && typeof pkg.engines.dsh === "string" && pkg.engines.dsh.includes("<0.5.0-0"));
   assert.equal(pkg.dsh.version, pkg.version);
 });
@@ -1127,4 +1133,120 @@ test("v0.5.0 upgrades & bugfixes: DSH 0.4.0-rc.1 timeline_tasks + auxiliaryModel
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("v0.5.1 upgrades: DSH 0.4.1-alpha.1 & 0.4.0-rc.2 Cordis 4.3.1 fiber guard, lowered max-tokens cap, auto-review localization & session mode", async () => {
+  const { apply } = await import("../lib/index.js");
+  const { callSidecarJson } = await import("../lib/analyzer.js");
+
+  // 1. Cordis 4.3.1-alpha.1 fiber liveness & FiberError('NOT_LIVE'|'DISPOSED') guard + no false bail
+  let registeredListener = null;
+  const mockCtxNotLive = {
+    fiber: { id: 1, isLive: true, isDisposed: false },
+    inject(deps, cb) {
+      if (deps.includes("sessions") && deps.length === 1) {
+        cb({
+          fiber: { id: 2, isLive: true, isDisposed: false },
+          sessions: { get: () => null },
+          on(ev, fn) {
+            if (ev === "session/event") registeredListener = fn;
+            return () => {};
+          },
+          effect() {
+            const err = new Error("fiber is not live");
+            err.code = "NOT_LIVE";
+            throw err;
+          },
+        });
+      } else if (deps.includes("webServer")) {
+        // Inactive fiber must be silently skipped without throwing
+        cb({
+          fiber: { id: 3, isLive: false, isDisposed: true },
+          webServer: { register() { throw new Error("should not run on disposed fiber"); } },
+        });
+      }
+    },
+  };
+  assert.doesNotThrow(() => apply(mockCtxNotLive, {}));
+  assert.equal(typeof registeredListener, "function");
+  // Cordis 4.3.1 bail rule: event listeners MUST return undefined (never false)
+  assert.equal(registeredListener({ id: "s1", header: { origin: "subagent" } }, { type: "turn/end" }), undefined);
+  assert.equal(registeredListener({ id: "s1", header: {} }, { type: "turn/end" }), undefined);
+
+  // 2. DSH 0.4.1-alpha.1 session mode, Auto-Review sibling deduplication, and lowered max-tokens cap
+  const snapshot = {
+    header: { id: "s-041", cwd: "/repo/demo", createdAt: 1735500000000 },
+    events: [
+      { seq: 1, time: 1735500001000, type: "agent-preset/selected", data: { preset: "ptc" } },
+      { seq: 2, time: 1735500002000, type: "turn/start", data: { turn: 1 } },
+      { seq: 3, time: 1735500003000, type: "user/message", data: { content: [{ type: "text", text: "部署服务并写入配置文件" }] } },
+      { seq: 4, time: 1735500004000, type: "tool/call", data: { turn: 1, callId: "c1", name: "bash", arguments: '{"command":"rm -rf /tmp/x"}' } },
+      { seq: 5, time: 1735500005000, type: "tool/call", data: { turn: 1, callId: "c2", name: "write", arguments: '{"path":"a.txt"}' } },
+      { seq: 6, time: 1735500006000, type: "tool/result", data: { turn: 1, callId: "c1", error: { code: "AUTO_REVIEW_DENIED", message: "blocked by policy" } } },
+      { seq: 7, time: 1735500007000, type: "tool/result", data: { turn: 1, callId: "c2", error: { code: "AUTO_REVIEW_STOPPED", message: "sibling stopped" } } },
+      {
+        seq: 8,
+        time: 1735500008000,
+        type: "assistant/attempt",
+        data: { turn: 1, finishReason: { kind: "max-tokens", maxTokens: 3072 } },
+      },
+      {
+        seq: 9,
+        time: 1735500009000,
+        type: "assistant/message",
+        data: {
+          turn: 1,
+          step: 1,
+          message: { content: [{ type: "text", text: "执行受限并触达下调上限" }] },
+          usage: { inputTokens: 12000, outputTokens: 3072, cacheReadTokens: 8000 },
+        },
+      },
+      { seq: 10, time: 1735500010000, type: "turn/end", data: { turn: 1, reason: { kind: "max-tokens", maxTokens: 3072 } } },
+    ],
+  };
+
+  const tl = extractSessionTimeline(snapshot);
+  assert.deepEqual(tl.sessionMode, { id: "ptc", label: "智能体模式" });
+  assert.equal(tl.turns[0].maxTokensLoweredCap, 3072);
+  assert.equal(tl.turns[0].toolErrors.length, 2);
+  assert.ok(tl.turns[0].toolErrors[0].reason.includes("自动权限审查拒绝执行"));
+  assert.equal(tl.turns[0].toolErrors[1].stoppedByReview, true);
+
+  const built = buildMergedTreeNodes(tl);
+  assert.equal(built.nodes[0].maxTokensLoweredCap, 3072);
+  assert.ok(built.nodes[0].openIssues.some((s) => s.includes("3072")));
+  // Primary error count should be 1 (excluding sibling AUTO_REVIEW_STOPPED)
+  assert.ok(built.nodes[0].openIssues.some((s) => s.includes("有 1 次工具执行失败") && s.includes("自动权限审查拒绝执行")));
+
+  const health = computeContextHealth(tl.turns, tl.compactions, built.nodes);
+  assert.equal(health.toolErrorCount, 1);
+  assert.equal(health.truncatedTurnsCount, 1);
+  assert.equal(health.turnSeries[0].loweredCap, 3072);
+
+  // 3. callSidecarJson respects lowered maxTokens cap on smart retry (DSH 0.4.1)
+  const observedCalls = [];
+  const fakeLlm = {
+    async *stream(opts) {
+      observedCalls.push({ maxTokens: opts.maxTokens, reasoningEffort: opts.reasoningEffort });
+      if (observedCalls.length === 1) {
+        yield { type: "reasoning-delta", text: "thinking..." };
+        yield { type: "finish", reason: { kind: "max-tokens", maxTokens: 4096 } };
+      } else {
+        yield { type: "text-delta", text: '{"ok":true}' };
+        yield { type: "finish", reason: { kind: "stop" } };
+      }
+    },
+  };
+  const res = await callSidecarJson(fakeLlm, {
+    provider: "p",
+    model: "m",
+    system: "s",
+    prompt: "p",
+    reasoningEffort: "max",
+    availableEfforts: [{ id: "low" }, { id: "max" }],
+  });
+  assert.deepEqual(res, { ok: true });
+  assert.equal(observedCalls.length, 2);
+  assert.equal(observedCalls[1].reasoningEffort, "low");
+  assert.equal(observedCalls[1].maxTokens, 4096);
 });
