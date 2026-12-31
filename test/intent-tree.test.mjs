@@ -1250,3 +1250,151 @@ test("v0.5.1 upgrades: DSH 0.4.1-alpha.1 & 0.4.0-rc.2 Cordis 4.3.1 fiber guard, 
   assert.equal(observedCalls[1].reasoningEffort, "low");
   assert.equal(observedCalls[1].maxTokens, 4096);
 });
+
+test("v0.6.0 upgrades: 4-tab Settings Center schema, reset, granular automation, 5-language i18n & 13-term glossary", async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dit-v060-"));
+  try {
+    const store = new IntentTreeStore(tmpDir);
+    const runtime = createIntentTreeRuntime({
+      store,
+      getSessions: () => null,
+      getSessionQuery: () => null,
+      getSessionData: () => null,
+      getSessionPersistence: () => null,
+      getLlm: () => null,
+      getAuxiliaryModel: () => null,
+    });
+
+    const invoke = async (method, urlPath, body) => {
+      const req = {
+        method,
+        url: urlPath,
+        headers: { host: "127.0.0.1:43120" },
+        async *[Symbol.asyncIterator]() {
+          if (body !== undefined) yield Buffer.from(JSON.stringify(body), "utf8");
+        },
+      };
+      let status = 200;
+      let raw = "";
+      const res = {
+        writeHead(s) { status = s; },
+        end(chunk) { if (chunk) raw += String(chunk); },
+      };
+      await runtime.handleHttp(req, res);
+      return { status, json: raw ? JSON.parse(raw) : null };
+    };
+
+    // 1. /health reports 0.6.0, supportedLanguages, and defaultSettings
+    const h = await invoke("GET", "/dsh-intent-tree/health");
+    assert.equal(h.status, 200);
+    assert.equal(h.json.version, "0.6.0");
+    assert.deepEqual(h.json.supportedLanguages, ["auto", "zh-CN", "zh-TW", "en", "ja", "ko"]);
+    assert.equal(h.json.settings.language, "auto");
+    assert.equal(h.json.settings.showFloatingPill, true);
+    assert.equal(h.json.settings.showTermTooltips, true);
+
+    // 2. POST /settings persists granular language, layout/visibility, and split automation controls
+    const upd = await invoke("POST", "/dsh-intent-tree/settings", {
+      language: "ja",
+      batchSize: 8,
+      autoAnalyzeOnTurnEnd: false,
+      autoAuditOnCompaction: true,
+      autoAnalyzeDebounceMs: 3500,
+      autoFollowActiveSession: false,
+      popoutAlwaysOnTop: false,
+      defaultHandoffHandshake: false,
+      defaultViewMode: "list",
+      defaultDirection: "vertical",
+      defaultOverlayMode: "half",
+      defaultOpacity: 0.78,
+      showFloatingPill: false,
+      showInputTrigger: false,
+      showSubbar: false,
+      showSegmentedProgress: false,
+      showSessionModeBadge: false,
+      showCompactionNodes: false,
+      showPruneMarkers: true,
+      showSideBranches: false,
+      showCardQuickRecall: false,
+      showNodeMeta: false,
+      compactToolbar: true,
+      showTermTooltips: false,
+    });
+    assert.equal(upd.status, 200);
+    assert.equal(upd.json.settings.language, "ja");
+    assert.equal(upd.json.settings.autoAnalyzeOnTurnEnd, false);
+    assert.equal(upd.json.settings.autoAuditOnCompaction, true);
+    assert.equal(upd.json.settings.autoAnalyzeDebounceMs, 3500);
+    assert.equal(upd.json.settings.showSideBranches, false);
+    assert.equal(upd.json.settings.compactToolbar, true);
+    assert.equal(upd.json.settings.defaultOpacity, 0.78);
+
+    // 3. Invalid enum/out-of-range values clamp safely & reset restores defaults
+    const clamped = await invoke("POST", "/dsh-intent-tree/settings", {
+      language: "invalid-lang",
+      batchSize: 999,
+      autoAnalyzeDebounceMs: 10,
+      defaultOpacity: 0.05,
+    });
+    assert.equal(clamped.json.settings.language, "auto");
+    assert.equal(clamped.json.settings.batchSize, 16);
+    assert.equal(clamped.json.settings.autoAnalyzeDebounceMs, 500);
+    assert.equal(clamped.json.settings.defaultOpacity, 0.3);
+
+    const resetRes = await invoke("POST", "/dsh-intent-tree/settings", { reset: true });
+    assert.equal(resetRes.json.settings.language, "auto");
+    assert.equal(resetRes.json.settings.showFloatingPill, true);
+    assert.equal(resetRes.json.settings.compactToolbar, false);
+    assert.equal(resetRes.json.settings.autoAuditOnCompaction, false);
+
+    // 4. Client i18n auto locale detection + all 5 languages + 13-term glossary completeness
+    const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
+    let loadedSpec = null;
+    const sandbox = {
+      window: { __ModuleLoader__: { load(spec) { loadedSpec = spec; } }, innerWidth: 1440, innerHeight: 900, location: { port: "43120", origin: "http://127.0.0.1:43120" } },
+      navigator: { userAgent: "Electron", platform: "Win32", language: "en-US", languages: ["en-US"] },
+      location: { port: "43120", origin: "http://127.0.0.1:43120" },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      console, URL, URLSearchParams, Map, Set, Math, JSON, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+    };
+    vm.runInNewContext(clientSrc, sandbox);
+    const mod = loadedSpec.factory(() => ({
+      createElement: () => null,
+      Fragment: Symbol(),
+      useState: (v) => [typeof v === "function" ? v() : v, () => {}],
+      useEffect: () => {},
+      useCallback: (f) => f,
+      useRef: () => ({}),
+      useMemo: (f) => f(),
+    }));
+
+    const { resolveEffectiveLocale, createTranslator, GLOSSARY_TERMS, SUPPORTED_LANGS } = mod.__test;
+    assert.equal(SUPPORTED_LANGS.length, 6);
+    assert.equal(resolveEffectiveLocale("auto", "en-US"), "en");
+    assert.equal(resolveEffectiveLocale("auto", "zh-TW"), "zh-TW");
+    assert.equal(resolveEffectiveLocale("auto", "zh-HK"), "zh-TW");
+    assert.equal(resolveEffectiveLocale("auto", "zh-CN"), "zh-CN");
+    assert.equal(resolveEffectiveLocale("auto", "ja-JP"), "ja");
+    assert.equal(resolveEffectiveLocale("auto", "ko-KR"), "ko");
+
+    const locales = ["zh-CN", "zh-TW", "en", "ja", "ko"];
+    for (const loc of locales) {
+      const tr = createTranslator(loc);
+      assert.equal(tr.locale, loc);
+      assert.ok(tr("brand").length > 0);
+      assert.ok(tr("btn.settings").length > 0);
+      assert.ok(tr("settings.tab.glossary").length > 0);
+      assert.ok(tr("settings.opt.showSideBranches").length > 0);
+      assert.ok(tr("settings.opt.autoAuditOnCompaction").length > 0);
+    }
+
+    assert.ok(GLOSSARY_TERMS.length >= 13);
+    for (const term of GLOSSARY_TERMS) {
+      for (const loc of locales) {
+        assert.ok(term[loc] && term[loc].term && term[loc].summary && term[loc].detail, `Missing ${loc} glossary for ${term.id}`);
+      }
+    }
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});

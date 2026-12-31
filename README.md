@@ -9,11 +9,12 @@
 *把 50～200+ 轮长对话零成本梳理为主/支线结构树，透视每一次压缩遗漏的用户原意，融合官方任务树进度，支持跨屏置顶浮窗、一键 Quote 召回与带回读握手的零失真交接。*
 
 <p>
-  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.1"><img src="https://img.shields.io/badge/Release-v0.5.1-3b6cff?style=flat-square" alt="Release v0.5.1" /></a>
+  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.6.0"><img src="https://img.shields.io/badge/Release-v0.6.0-3b6cff?style=flat-square" alt="Release v0.6.0" /></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.1--alpha-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22-10b981?style=flat-square" alt="Node.js >= 22" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-f59e0b?style=flat-square" alt="Zero Dependencies" />
-  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-12%2F12%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
+  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-13%2F13%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
+  <img src="https://img.shields.io/badge/i18n-5%20Languages%20%2B%20Auto-0ea5e9?style=flat-square" alt="5 Languages + Auto" />
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI%20Docs-llms.txt%20%7C%20AGENTS.md-8b5cf6?style=flat-square" alt="llms.txt & AGENTS.md" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -84,8 +85,8 @@
       五标签统一报告中心内置纯 SVG <b>Token 水位锯齿图</b>（点击柱条直达对应轮次），直观展示缓存命中率与压缩保真走势；节点抽屉展开 <code>📜 本轮无损原文</code> 可随时核对逐字提示词、PTC 工具轨迹与助手回复。
     </td>
     <td width="50%" valign="top">
-      <b>🪟 跨屏置顶浮窗 + ⛶ 全屏 + ⇅ 竖屏触控</b><br />
-      提供悬浮窗、原生 <code>原意树</code> 标签页与输入框 <code>🌳 树</code> 三种入口（浮标可隐藏、标签页互斥不重影）。支持<b>跨屏独立浮窗</b>（Windows 置顶 / Web Document PiP）、一键高清全屏，以及手机/平板<b>竖向进程树 + 双指缩放</b>。
+      <b>🪟 跨屏置顶浮窗 + ⚙️ 设置中心 &amp; 5 国语言</b><br />
+      内置四标签 <code>⚙️ 设置</code> 中心：支持<b>跟随系统 + 简/繁/英/日/韩 5 语言即时切换</b>、<b>13 词条专有名词通俗解释词典</b>、<b>12 项布局/显示开关</b>与<b>细粒度自动化策略</b>（可仅自动审计压缩省 Token）；同时支持跨屏置顶浮窗与手机竖屏触控。
     </td>
   </tr>
 </table>
@@ -175,8 +176,8 @@ node scripts/install.mjs --profile web --copy
 ### 方式二：通过官方 `dsh plugin` CLI 安装（仅 Web 端）
 
 ```bash
-# 直接从 v0.5.1 Release Tarball 安装（免 git clone）
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz
+# 直接从 v0.6.0 Release Tarball 安装（免 git clone）
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz
 
 # 或从本地目录安装
 dsh plugin --profile web add file:/path/to/dsh-intent-tree
@@ -218,7 +219,7 @@ node scripts/uninstall.mjs --purge-data # 移除插件并彻底清空本地分�
 | Field | Value |
 | :--- | :--- |
 | **Package / Plugin ID** | `dsh-intent-tree` (`原意进程树`) |
-| **Current Version** | `0.5.1` |
+| **Current Version** | `0.6.0` |
 | **DSH Compatibility** | `>=0.2.0-rc.2 <0.5.0-0` (Verified: `0.4.1-alpha.1`, `0.4.0-rc.2`, `0.4.0-rc.1`, `0.3.0-rc.x`, `0.2.2-rc.5`) |
 | **Node.js Engine** | `>=22.0.0` (Pure ESM) |
 | **Runtime Dependencies** | `0` (Zero third-party npm packages; optional peer `@deepseek-ai/cordis >=4.0.0 <5.0.0`) |
@@ -226,8 +227,8 @@ node scripts/uninstall.mjs --purge-data # 移除插件并彻底清空本地分�
 | **Client UI Slots** | `client.js` → `shell.overlay`, `conversation.view`, `conversation.input.right` |
 | **HTTP API Prefix** | `/dsh-intent-tree/*` (`/health`, `/sessions`, `/tree`, `/turn-raw`, `/analyze`, `/analyze/status`, `/analyze/stop`, `/node/update`, `/pin`, `/import`, `/settings`, `/model-info`, `/errors`, `/popout`, `/popout/topmost`, `/standalone`, `/bridge/stream`, `/bridge/state`, `/bridge/release`) |
 | **Storage & Privacy** | Read-only `.jsonl.zstd` logs; atomic local store `$DSH_HOME/data/dsh-intent-tree/`; zero external telemetry; loopback-only 256-bit popout token |
-| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz` |
-| **Verification Command** | `npm test` (`12/12` passing via `node --test test/*.test.mjs`) |
+| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz` |
+| **Verification Command** | `npm test` (`13/13` passing via `node --test test/*.test.mjs`) |
 
 </details>
 
@@ -271,7 +272,7 @@ flowchart LR
 ## 🛠️ 开发、测试与开源协议
 
 ```bash
-npm test   # 运行全部 12 项单元与集成测试（node --test test/*.test.mjs）
+npm test   # 运行全部 13 项单元与集成测试（node --test test/*.test.mjs）
 ```
 
 * 发现 Bug 或有新功能建议？欢迎提交 [GitHub Issue](https://github.com/chenlaoer288/dsh-intent-tree/issues)，也欢迎参考 [`AGENTS.md`](./AGENTS.md) 参与贡献。

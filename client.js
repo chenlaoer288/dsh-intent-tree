@@ -12,15 +12,1071 @@
         const { useState, useEffect, useCallback, useRef, useMemo } = react;
 
         const PLUGIN_ID = "dsh-intent-tree";
-        const CLIENT_VERSION = "0.5.0";
+        const CLIENT_VERSION = "0.6.0";
         const API_BASE = "/dsh-intent-tree";
         const STORAGE_KEY = "dsh-intent-tree:ui-v1";
+        const SETTINGS_STORAGE_KEY = "dsh-intent-tree:settings-v1";
 
         /* ── Host references populated lazily in apply(ctx) ── */
         let hostCtx = null;
         let hostSessions = null;
         let hostWorkspace = null;
         let hostConversation = null;
+        let hostLocale = null;
+
+        /* ── Multi-Language i18n Engine (auto + zh-CN / zh-TW / en / ja / ko) ── */
+        const SUPPORTED_LANGS = [
+          { id: "auto", native: "跟随系统 / Auto" },
+          { id: "zh-CN", native: "简体中文" },
+          { id: "zh-TW", native: "繁體中文" },
+          { id: "en", native: "English" },
+          { id: "ja", native: "日本語" },
+          { id: "ko", native: "한국어" },
+        ];
+
+        const CLIENT_DEFAULT_SETTINGS = {
+          provider: "",
+          model: "",
+          reasoningEffort: "",
+          batchSize: 6,
+          language: "auto",
+          autoAnalyze: false,
+          autoAnalyzeOnTurnEnd: false,
+          autoAuditOnCompaction: false,
+          autoAnalyzeDebounceMs: 1800,
+          autoFollowActiveSession: true,
+          popoutAlwaysOnTop: true,
+          defaultHandoffHandshake: true,
+          autoVerticalOnNarrow: true,
+          defaultViewMode: "graph",
+          defaultDirection: "auto",
+          defaultOverlayMode: "float",
+          defaultOpacity: 0.94,
+          showFloatingPill: true,
+          showInputTrigger: true,
+          showSubbar: true,
+          showSegmentedProgress: true,
+          showSessionModeBadge: true,
+          showCompactionNodes: true,
+          showPruneMarkers: false,
+          showSideBranches: true,
+          showCardQuickRecall: true,
+          showNodeMeta: true,
+          compactToolbar: false,
+          showTermTooltips: true,
+        };
+
+        function loadLocalSettings() {
+          try {
+            const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+            if (raw) {
+              const p = JSON.parse(raw);
+              if (p && typeof p === "object") return Object.assign({}, CLIENT_DEFAULT_SETTINGS, p);
+            }
+          } catch { /* ignore */ }
+          return Object.assign({}, CLIENT_DEFAULT_SETTINGS);
+        }
+
+        function persistLocalSettings(st) {
+          try {
+            localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(st));
+          } catch { /* ignore */ }
+        }
+
+        let pluginSettings = loadLocalSettings();
+        const settingsListeners = new Set();
+        function setPluginSettings(patch) {
+          const next = Object.assign({}, pluginSettings, patch || {});
+          pluginSettings = next;
+          persistLocalSettings(next);
+          for (const fn of settingsListeners) {
+            try { fn(next); } catch { /* ignore */ }
+          }
+          return next;
+        }
+        function usePluginSettings() {
+          const [st, setSt] = useState(pluginSettings);
+          useEffect(() => {
+            settingsListeners.add(setSt);
+            setSt(pluginSettings);
+            return () => settingsListeners.delete(setSt);
+          }, []);
+          return st;
+        }
+
+        function detectHostLocaleTag() {
+          try {
+            const loc = hostLocale || (hostCtx && typeof hostCtx.get === "function" ? hostCtx.get("locale") : null);
+            if (typeof loc === "string" && loc.trim()) return loc.trim();
+            if (loc && typeof loc === "object") {
+              const snap = typeof loc.getSnapshot === "function" ? loc.getSnapshot() : null;
+              const cand = snap?.locale || snap?.lang || snap?.current || loc.current || loc.locale || loc.lang || "";
+              if (typeof cand === "string" && cand.trim()) return cand.trim();
+            }
+          } catch { /* ignore */ }
+          try {
+            if (typeof document !== "undefined") {
+              const dl = String(document.documentElement?.lang || document.body?.lang || "").trim();
+              if (dl) return dl;
+            }
+          } catch { /* ignore */ }
+          try {
+            if (typeof navigator !== "undefined") {
+              const nl = (Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language || "";
+              if (nl) return String(nl).trim();
+            }
+          } catch { /* ignore */ }
+          return "";
+        }
+
+        function normalizeLocaleTag(tag) {
+          const s = String(tag || "").trim().toLowerCase();
+          if (!s) return "zh-CN";
+          if (/^zh[-_](tw|hk|mo|hant)/.test(s)) return "zh-TW";
+          if (s.startsWith("zh")) return "zh-CN";
+          if (s.startsWith("ja")) return "ja";
+          if (s.startsWith("ko")) return "ko";
+          return "en";
+        }
+
+        function resolveEffectiveLocale(pref, hostTagOverride) {
+          const p = String(pref || pluginSettings.language || "auto");
+          if (p !== "auto" && I18N_PACKS[p]) return p;
+          const raw = hostTagOverride !== undefined ? hostTagOverride : detectHostLocaleTag();
+          return normalizeLocaleTag(raw);
+        }
+
+        const I18N_PACKS = {
+          "zh-CN": {
+            "brand": "原意进程树",
+            "tab.label": "原意树",
+            "pill.label": "🌳 原意树",
+            "pill.turns": "{n}轮",
+            "pill.compactions": " · {n}压缩",
+            "trigger.label": "🌳 树",
+            "btn.backCurrent": "回当前会话",
+            "btn.extract": "提炼摘要 ({n}待析)",
+            "btn.extractInc": "增量提炼",
+            "btn.stop": "停止 ({done}/{total})",
+            "btn.audit": "审计压缩 ({n})",
+            "btn.report": "📊 报告",
+            "btn.handoff": "📦 交接",
+            "btn.errors": "⚠ 报错 ({n})",
+            "btn.autoExtract": "自动提炼",
+            "btn.refresh": "刷新",
+            "btn.refreshing": "刷新中…",
+            "btn.settings": "⚙️ 设置",
+            "btn.graph": "树状图",
+            "btn.list": "清单",
+            "btn.horizontal": "⇄ 横向",
+            "btn.vertical": "⇅ 竖向",
+            "btn.popout": "↗ 跨屏浮窗",
+            "btn.fullscreen": "⛶ 全屏",
+            "btn.exitFullscreen": "✕ 退出全屏",
+            "btn.topmostOn": "📌 已置顶",
+            "btn.topmostOff": "📌 置顶",
+            "btn.opacity": "透明 {n}%",
+            "btn.quarter": "1/4屏",
+            "btn.half": "上半屏",
+            "btn.float": "悬浮窗",
+            "btn.wide": "大画布",
+            "btn.pillShow": "浮标: 显",
+            "btn.pillHide": "浮标: 隐",
+            "btn.collapse": "收起",
+            "btn.quote": "引用释放",
+            "btn.origin": "起点",
+            "btn.latest": "最新轮",
+            "btn.glossaryQuick": "?",
+            "model.auto": "提炼模型：自动优选",
+            "effort.default": "推理：模型默认",
+            "effort.defaultNamed": "推理：默认({name})",
+            "effort.prefix": "推理：{name}",
+            "session.currentPrefix": "● 当前 · ",
+            "sub.mainline": "主线:",
+            "sub.mainlinePlaceholder": "点击设定项目主线目标",
+            "sub.turns": "共 {n} 轮",
+            "sub.main": "主线 {n}",
+            "sub.side": "支线 {n}",
+            "sub.compact": "压缩 {n}",
+            "sub.pins": "📌 锚点 {n}",
+            "sub.truncated": "上限截断 {n}",
+            "sub.openIssues": "待解 {n}",
+            "filter.all": "全部",
+            "filter.main": "主线",
+            "filter.side": "支线",
+            "filter.pinned": "📌 锚点",
+            "filter.open": "待解决",
+            "filter.compact": "压缩点",
+            "search.placeholder": "搜索(/ 聚焦)…",
+            "lane.main": "MAINLINE · 项目主线",
+            "lane.side": "SIDE #{n} · 支线泳道",
+            "card.main": "主线 {n}%",
+            "card.side": "支线·{topic}",
+            "card.openCount": "⚠ {n} 待解",
+            "card.tools": " · {n}工具",
+            "card.llmDone": "旁路已析",
+            "card.fastParse": "快速预解析",
+            "compact.title": "⚡ 压缩 #{n}",
+            "compact.prune": "✂ 工具裁剪",
+            "compact.fidelity": "保真 {n}%",
+            "compact.missingPins": "📌 {n} 锚点疑漏",
+            "compact.lost": "⚠ {n} 项疑似遗漏",
+            "compact.openHint": "点开看摘要原文",
+            "compact.manual": "手动",
+            "compact.auto": "自动",
+            "settings.title": "⚙️ 原意进程树 · 设置中心",
+            "settings.tab.general": "🌐 语言与基础",
+            "settings.tab.layout": "🎨 布局与显示",
+            "settings.tab.automation": "⚡ 自动化策略",
+            "settings.tab.glossary": "📖 专有名词解释",
+            "settings.savedHint": "所有设置自动持久化至本地 $DSH_HOME/data/dsh-intent-tree/settings.json",
+            "settings.reset": "↺ 恢复默认",
+            "settings.done": "完成",
+            "settings.resetOk": "已恢复全部默认设置",
+            "settings.sec.language": "界面语言（即时生效）",
+            "settings.sec.languageDesc": "支持跟随系统/DSH 语言自动切换，或手动指定简体中文、繁體中文、English、日本語、한국어。",
+            "settings.lang.resolved": "当前系统自动识别为：{lang}",
+            "settings.sec.model": "独立旁路提炼模型（与主对话 100% 隔离）",
+            "settings.sec.modelDesc": "仅用于本插件后台提炼摘要与压缩保真审计，绝不改动 DSH 主对话或系统原生子代理配置。",
+            "settings.lbl.model": "提炼模型",
+            "settings.lbl.effort": "推理强度",
+            "settings.lbl.batch": "单批提炼轮数",
+            "settings.lbl.batchHint": "每批 {n} 轮（较大更快，较小更稳）",
+            "settings.sec.defaults": "默认界面形态与参数",
+            "settings.lbl.viewMode": "默认视图",
+            "settings.lbl.direction": "默认进程树方向",
+            "settings.dir.auto": "自动（窄屏竖向 / 宽屏横向）",
+            "settings.dir.horizontal": "横向（左 → 右）",
+            "settings.dir.vertical": "竖向（上 → 下，适合手机/平板）",
+            "settings.lbl.overlayMode": "默认悬浮窗形态",
+            "settings.lbl.opacity": "悬浮窗默认透明度",
+            "settings.sec.visEntry": "入口与工具栏显示",
+            "settings.sec.visCanvas": "画布、子栏与节点卡片显示",
+            "settings.opt.showFloatingPill": "显示屏幕悬浮胶囊",
+            "settings.opt.showFloatingPill.desc": "收起悬浮窗后在屏幕角落显示可拖动「🌳 原意树」胶囊（关闭后仍可由输入框「🌳 树」或快捷键呼出）",
+            "settings.opt.showInputTrigger": "显示输入框右侧「🌳 树」入口",
+            "settings.opt.showInputTrigger.desc": "在 DSH 聊天输入框右侧工具栏展示快捷开关按钮",
+            "settings.opt.compactToolbar": "顶栏精简模式",
+            "settings.opt.compactToolbar.desc": "隐藏顶栏中的次要按钮（如跨屏浮窗/尺寸快捷按钮），保持工具栏清爽不换行",
+            "settings.opt.showSubbar": "显示主线目标与统计子栏",
+            "settings.opt.showSubbar.desc": "展示锁定主线目标、轮次统计、过滤按钮与搜索框",
+            "settings.opt.showSegmentedProgress": "显示官方同款分段进度条与耗时",
+            "settings.opt.showSegmentedProgress.desc": "在子栏显示按任务状态分色的进度条与首末轮累计耗时",
+            "settings.opt.showSessionModeBadge": "显示 DSH 会话模式徽标",
+            "settings.opt.showSessionModeBadge.desc": "在子栏展示当前 DSH 0.4.1 会话模式（智能体 / 聊天 / 传统 / 极简）",
+            "settings.opt.showCompactionNodes": "在画布与清单中显示 ⚡ 压缩关卡",
+            "settings.opt.showCompactionNodes.desc": "把每次上下文压缩以橙色关卡卡片嵌在主线上，便于一键审计遗漏原意",
+            "settings.opt.showPruneMarkers": "显示上下文工具裁剪（Prune）标记",
+            "settings.opt.showPruneMarkers.desc": "展示 DSH 自动裁剪旧工具结果的轻量标记节点（默认关闭以保持简洁）",
+            "settings.opt.showSideBranches": "显示支线泳道",
+            "settings.opt.showSideBranches.desc": "关闭后画布仅聚焦展示核心主线，快速排除环境排查、查资料等支线干扰",
+            "settings.opt.showCardQuickRecall": "卡片直接显示「引用释放」按钮",
+            "settings.opt.showCardQuickRecall.desc": "在每个节点卡片右下角展示一键 Quote 释放按钮（关闭后仍可在详情抽屉释放）",
+            "settings.opt.showNodeMeta": "卡片底部显示元信息（Token / 工具数 / 待解）",
+            "settings.opt.showNodeMeta.desc": "在卡片底栏展示未决问题计数、Token 消耗与工具调用次数",
+            "settings.opt.showTermTooltips": "界面悬停显示专有名词通俗解释",
+            "settings.opt.showTermTooltips.desc": "鼠标停留在「原意锚点」「压缩审计」「交接包」等按钮上时展示通俗说明",
+            "settings.sec.autoLlm": "旁路模型自动分析（会按所选旁路模型消耗 Token）",
+            "settings.sec.autoUx": "界面与窗口自动化（0 Token 本地逻辑）",
+            "settings.opt.autoAnalyzeOnTurnEnd": "每轮对话结束后自动提炼摘要",
+            "settings.opt.autoAnalyzeOnTurnEnd.desc": "主会话每完成一轮，后台自动用旁路模型补齐该轮结构化概括（默认关闭以节省 Token）",
+            "settings.opt.autoAuditOnCompaction": "每次上下文压缩完成后自动审计保真度",
+            "settings.opt.autoAuditOnCompaction.desc": "可单独开启：平时不烧 Token，仅在发生压缩时自动核查有没有吃掉你的原意",
+            "settings.lbl.debounce": "自动分析防抖延迟",
+            "settings.opt.autoFollowActiveSession": "自动跟随 DSH 当前切换的活跃会话",
+            "settings.opt.autoFollowActiveSession.desc": "在左侧栏切换会话时，进程树与跨屏浮窗自动切到新会话",
+            "settings.opt.popoutAlwaysOnTop": "跨屏浮窗弹出时默认始终置顶（Windows）",
+            "settings.opt.popoutAlwaysOnTop.desc": "拉起独立跨屏浮窗后自动调用系统置顶，方便边操作其他软件边对照进度",
+            "settings.opt.defaultHandoffHandshake": "交接包默认开启「回读握手协议」",
+            "settings.opt.defaultHandoffHandshake.desc": "要求新会话 AI 先复述目标 G-01 与硬约束 C-xx 并声明 READY 再动手",
+            "settings.opt.autoVerticalOnNarrow": "窄屏（<768px）自动切换为竖向进程树",
+            "settings.opt.autoVerticalOnNarrow.desc": "手机、平板或窄窗口打开时自动切换竖向流布局，方便单指上下滑动",
+            "glossary.searchPlaceholder": "搜索专有名词，例如：锚点、旁路、压缩、握手、SSE…",
+            "glossary.all": "全部词条",
+            "glossary.cat.core": "核心概念",
+            "glossary.cat.guard": "防遗忘与审计",
+            "glossary.cat.model": "模型与成本",
+            "glossary.cat.handoff": "跨会话与协同",
+            "glossary.cat.ui": "窗口与交互",
+            "glossary.empty": "未找到匹配的专有名词，换个关键词试试。",
+          },
+          "zh-TW": {
+            "brand": "原意進程樹",
+            "tab.label": "原意樹",
+            "pill.label": "🌳 原意樹",
+            "pill.turns": "{n}輪",
+            "pill.compactions": " · {n}壓縮",
+            "trigger.label": "🌳 樹",
+            "btn.backCurrent": "回目前會話",
+            "btn.extract": "提煉摘要 ({n}待析)",
+            "btn.extractInc": "增量提煉",
+            "btn.stop": "停止 ({done}/{total})",
+            "btn.audit": "審計壓縮 ({n})",
+            "btn.report": "📊 報告",
+            "btn.handoff": "📦 交接",
+            "btn.errors": "⚠ 報錯 ({n})",
+            "btn.autoExtract": "自動提煉",
+            "btn.refresh": "重新整理",
+            "btn.refreshing": "整理中…",
+            "btn.settings": "⚙️ 設定",
+            "btn.graph": "樹狀圖",
+            "btn.list": "清單",
+            "btn.horizontal": "⇄ 橫向",
+            "btn.vertical": "⇅ 豎向",
+            "btn.popout": "↗ 跨屏浮窗",
+            "btn.fullscreen": "⛶ 全螢幕",
+            "btn.exitFullscreen": "✕ 退出全螢幕",
+            "btn.topmostOn": "📌 已置頂",
+            "btn.topmostOff": "📌 置頂",
+            "btn.opacity": "透明 {n}%",
+            "btn.quarter": "1/4屏",
+            "btn.half": "上半屏",
+            "btn.float": "懸浮窗",
+            "btn.wide": "大畫布",
+            "btn.pillShow": "浮標: 顯",
+            "btn.pillHide": "浮標: 隱",
+            "btn.collapse": "收起",
+            "btn.quote": "引用釋放",
+            "btn.origin": "起點",
+            "btn.latest": "最新輪",
+            "btn.glossaryQuick": "?",
+            "model.auto": "提煉模型：自動優選",
+            "effort.default": "推理：模型預設",
+            "effort.defaultNamed": "推理：預設({name})",
+            "effort.prefix": "推理：{name}",
+            "session.currentPrefix": "● 目前 · ",
+            "sub.mainline": "主線:",
+            "sub.mainlinePlaceholder": "點擊設定專案主線目標",
+            "sub.turns": "共 {n} 輪",
+            "sub.main": "主線 {n}",
+            "sub.side": "支線 {n}",
+            "sub.compact": "壓縮 {n}",
+            "sub.pins": "📌 錨點 {n}",
+            "sub.truncated": "上限截斷 {n}",
+            "sub.openIssues": "待解 {n}",
+            "filter.all": "全部",
+            "filter.main": "主線",
+            "filter.side": "支線",
+            "filter.pinned": "📌 錨點",
+            "filter.open": "待解決",
+            "filter.compact": "壓縮點",
+            "search.placeholder": "搜尋(/ 聚焦)…",
+            "lane.main": "MAINLINE · 專案主線",
+            "lane.side": "SIDE #{n} · 支線泳道",
+            "card.main": "主線 {n}%",
+            "card.side": "支線·{topic}",
+            "card.openCount": "⚠ {n} 待解",
+            "card.tools": " · {n}工具",
+            "card.llmDone": "旁路已析",
+            "card.fastParse": "快速預解析",
+            "compact.title": "⚡ 壓縮 #{n}",
+            "compact.prune": "✂ 工具裁剪",
+            "compact.fidelity": "保真 {n}%",
+            "compact.missingPins": "📌 {n} 錨點疑漏",
+            "compact.lost": "⚠ {n} 項疑似遺漏",
+            "compact.openHint": "點開看摘要原文",
+            "compact.manual": "手動",
+            "compact.auto": "自動",
+            "settings.title": "⚙️ 原意進程樹 · 設定中心",
+            "settings.tab.general": "🌐 語言與基礎",
+            "settings.tab.layout": "🎨 佈局與顯示",
+            "settings.tab.automation": "⚡ 自動化策略",
+            "settings.tab.glossary": "📖 專有名詞解釋",
+            "settings.savedHint": "所有設定自動保存至本機 $DSH_HOME/data/dsh-intent-tree/settings.json",
+            "settings.reset": "↺ 恢復預設",
+            "settings.done": "完成",
+            "settings.resetOk": "已恢復全部預設設定",
+            "settings.sec.language": "介面語言（即時生效）",
+            "settings.sec.languageDesc": "支援跟隨系統/DSH 語言自動切換，或手動指定簡體中文、繁體中文、English、日本語、한국어。",
+            "settings.lang.resolved": "目前系統自動辨識為：{lang}",
+            "settings.sec.model": "獨立旁路提煉模型（與主對話 100% 隔離）",
+            "settings.sec.modelDesc": "僅用於本插件後台提煉摘要與壓縮保真審計，絕不改動 DSH 主對話或系統原生子代理設定。",
+            "settings.lbl.model": "提煉模型",
+            "settings.lbl.effort": "推理強度",
+            "settings.lbl.batch": "單批提煉輪數",
+            "settings.lbl.batchHint": "每批 {n} 輪（較大較快，較小較穩）",
+            "settings.sec.defaults": "預設介面形態與參數",
+            "settings.lbl.viewMode": "預設檢視",
+            "settings.lbl.direction": "預設進程樹方向",
+            "settings.dir.auto": "自動（窄屏豎向 / 寬屏橫向）",
+            "settings.dir.horizontal": "橫向（左 → 右）",
+            "settings.dir.vertical": "豎向（上 → 下，適合手機/平板）",
+            "settings.lbl.overlayMode": "預設懸浮窗形態",
+            "settings.lbl.opacity": "懸浮窗預設透明度",
+            "settings.sec.visEntry": "入口與工具列顯示",
+            "settings.sec.visCanvas": "畫布、子欄與節點卡片顯示",
+            "settings.opt.showFloatingPill": "顯示螢幕懸浮膠囊",
+            "settings.opt.showFloatingPill.desc": "收起懸浮窗後在螢幕角落顯示可拖曳「🌳 原意樹」膠囊",
+            "settings.opt.showInputTrigger": "顯示輸入框右側「🌳 樹」入口",
+            "settings.opt.showInputTrigger.desc": "在 DSH 聊天輸入框右側工具列展示快捷開關按鈕",
+            "settings.opt.compactToolbar": "頂欄精簡模式",
+            "settings.opt.compactToolbar.desc": "隱藏頂欄次要按鈕，保持工具列清爽",
+            "settings.opt.showSubbar": "顯示主線目標與統計子欄",
+            "settings.opt.showSubbar.desc": "展示鎖定主線目標、輪次統計、過濾按鈕與搜尋框",
+            "settings.opt.showSegmentedProgress": "顯示官方同款分段進度條與耗時",
+            "settings.opt.showSegmentedProgress.desc": "在子欄顯示按任務狀態分色的進度條與累計耗時",
+            "settings.opt.showSessionModeBadge": "顯示 DSH 會話模式徽標",
+            "settings.opt.showSessionModeBadge.desc": "在子欄展示目前 DSH 會話模式（智能體 / 聊天 / 傳統）",
+            "settings.opt.showCompactionNodes": "在畫布與清單顯示 ⚡ 壓縮關卡",
+            "settings.opt.showCompactionNodes.desc": "把每次上下文壓縮嵌在主線上，便於一鍵審計遺漏原意",
+            "settings.opt.showPruneMarkers": "顯示上下文工具裁剪（Prune）標記",
+            "settings.opt.showPruneMarkers.desc": "展示 DSH 自動裁剪舊工具結果的標記節點",
+            "settings.opt.showSideBranches": "顯示支線泳道",
+            "settings.opt.showSideBranches.desc": "關閉後畫布僅聚焦核心主線，排除環境排查與查資料干擾",
+            "settings.opt.showCardQuickRecall": "卡片直接顯示「引用釋放」按鈕",
+            "settings.opt.showCardQuickRecall.desc": "在每個節點卡片右下角展示一鍵 Quote 釋放按鈕",
+            "settings.opt.showNodeMeta": "卡片底部顯示元資訊（Token / 工具數 / 待解）",
+            "settings.opt.showNodeMeta.desc": "在卡片底欄展示未決問題計數、Token 消耗與工具呼叫次數",
+            "settings.opt.showTermTooltips": "介面懸停顯示專有名詞通俗解釋",
+            "settings.opt.showTermTooltips.desc": "滑鼠停留在專有名詞按鈕上時展示通俗說明",
+            "settings.sec.autoLlm": "旁路模型自動分析（按所選旁路模型消耗 Token）",
+            "settings.sec.autoUx": "介面與視窗自動化（0 Token 本機邏輯）",
+            "settings.opt.autoAnalyzeOnTurnEnd": "每輪對話結束後自動提煉摘要",
+            "settings.opt.autoAnalyzeOnTurnEnd.desc": "主會話每完成一輪，後台自動以旁路模型補齊結構化概括",
+            "settings.opt.autoAuditOnCompaction": "每次上下文壓縮完成後自動審計保真度",
+            "settings.opt.autoAuditOnCompaction.desc": "可單獨開啟：平時不耗 Token，僅在發生壓縮時自動核查遺漏原意",
+            "settings.lbl.debounce": "自動分析防抖延遲",
+            "settings.opt.autoFollowActiveSession": "自動跟隨 DSH 目前切換的活躍會話",
+            "settings.opt.autoFollowActiveSession.desc": "在左側欄切換會話時，進程樹與跨屏浮窗自動跟隨",
+            "settings.opt.popoutAlwaysOnTop": "跨屏浮窗彈出時預設始終置頂（Windows）",
+            "settings.opt.popoutAlwaysOnTop.desc": "拉起獨立跨屏浮窗後自動系統置頂",
+            "settings.opt.defaultHandoffHandshake": "交接包預設開啟「回讀握手協議」",
+            "settings.opt.defaultHandoffHandshake.desc": "要求新會話 AI 先複述目標 G-01 與硬約束 C-xx 並聲明 READY",
+            "settings.opt.autoVerticalOnNarrow": "窄屏（<768px）自動切換為豎向進程樹",
+            "settings.opt.autoVerticalOnNarrow.desc": "手機、平板或窄視窗開啟時自動切換豎向流佈局",
+            "glossary.searchPlaceholder": "搜尋專有名詞，例如：錨點、旁路、壓縮、握手…",
+            "glossary.all": "全部詞條",
+            "glossary.cat.core": "核心概念",
+            "glossary.cat.guard": "防遺忘與審計",
+            "glossary.cat.model": "模型與成本",
+            "glossary.cat.handoff": "跨會話與協同",
+            "glossary.cat.ui": "視窗與互動",
+            "glossary.empty": "找不到相符的專有名詞，請換個關鍵字試試。",
+          },
+          "en": {
+            "brand": "Intent Tree",
+            "tab.label": "Intent Tree",
+            "pill.label": "🌳 Intent Tree",
+            "pill.turns": "{n}T",
+            "pill.compactions": " · {n}C",
+            "trigger.label": "🌳 Tree",
+            "btn.backCurrent": "Active Chat",
+            "btn.extract": "Summarize ({n} left)",
+            "btn.extractInc": "Sync Diff",
+            "btn.stop": "Stop ({done}/{total})",
+            "btn.audit": "Audit ({n})",
+            "btn.report": "📊 Report",
+            "btn.handoff": "📦 Handoff",
+            "btn.errors": "⚠ Errors ({n})",
+            "btn.autoExtract": "Auto",
+            "btn.refresh": "Refresh",
+            "btn.refreshing": "Loading…",
+            "btn.settings": "⚙️ Settings",
+            "btn.graph": "Tree",
+            "btn.list": "List",
+            "btn.horizontal": "⇄ Horiz",
+            "btn.vertical": "⇅ Vert",
+            "btn.popout": "↗ Pop-Out",
+            "btn.fullscreen": "⛶ Full",
+            "btn.exitFullscreen": "✕ Exit Full",
+            "btn.topmostOn": "📌 Pinned",
+            "btn.topmostOff": "📌 Pin Top",
+            "btn.opacity": "Alpha {n}%",
+            "btn.quarter": "1/4",
+            "btn.half": "Half",
+            "btn.float": "Float",
+            "btn.wide": "Wide",
+            "btn.pillShow": "Pill: On",
+            "btn.pillHide": "Pill: Off",
+            "btn.collapse": "Hide",
+            "btn.quote": "Quote",
+            "btn.origin": "Start",
+            "btn.latest": "Latest",
+            "btn.glossaryQuick": "?",
+            "model.auto": "Sidecar: Auto",
+            "effort.default": "Effort: Default",
+            "effort.defaultNamed": "Effort: Default ({name})",
+            "effort.prefix": "Effort: {name}",
+            "session.currentPrefix": "● Live · ",
+            "sub.mainline": "Mainline:",
+            "sub.mainlinePlaceholder": "Click to set & lock project mainline goal",
+            "sub.turns": "{n} turns",
+            "sub.main": "Main {n}",
+            "sub.side": "Side {n}",
+            "sub.compact": "Comp {n}",
+            "sub.pins": "📌 Pins {n}",
+            "sub.truncated": "Cap Hit {n}",
+            "sub.openIssues": "Open {n}",
+            "filter.all": "All",
+            "filter.main": "Main",
+            "filter.side": "Side",
+            "filter.pinned": "📌 Pinned",
+            "filter.open": "Open",
+            "filter.compact": "Compaction",
+            "search.placeholder": "Search (/ focus)…",
+            "lane.main": "MAINLINE · Core Thread",
+            "lane.side": "SIDE #{n} · Branch Lane",
+            "card.main": "Main {n}%",
+            "card.side": "Side·{topic}",
+            "card.openCount": "⚠ {n} open",
+            "card.tools": " · {n} tools",
+            "card.llmDone": "LLM Summary",
+            "card.fastParse": "Fast Local",
+            "compact.title": "⚡ Compact #{n}",
+            "compact.prune": "✂ Prune",
+            "compact.fidelity": "Fidelity {n}%",
+            "compact.missingPins": "📌 {n} pin(s) missed",
+            "compact.lost": "⚠ {n} likely missed",
+            "compact.openHint": "Click to inspect summary",
+            "compact.manual": "Manual",
+            "compact.auto": "Auto",
+            "settings.title": "⚙️ Intent Tree · Settings",
+            "settings.tab.general": "🌐 Language & General",
+            "settings.tab.layout": "🎨 Layout & Visibility",
+            "settings.tab.automation": "⚡ Automation",
+            "settings.tab.glossary": "📖 Glossary & Terms",
+            "settings.savedHint": "Saved atomically to $DSH_HOME/data/dsh-intent-tree/settings.json",
+            "settings.reset": "↺ Reset Defaults",
+            "settings.done": "Done",
+            "settings.resetOk": "All settings restored to defaults",
+            "settings.sec.language": "Interface Language (Instant)",
+            "settings.sec.languageDesc": "Follow your OS / DeepSeek Harness language automatically, or switch manually between Simplified/Traditional Chinese, English, Japanese, and Korean.",
+            "settings.lang.resolved": "Auto-detected system language: {lang}",
+            "settings.sec.model": "Isolated Sidecar Model (100% Independent)",
+            "settings.sec.modelDesc": "Used exclusively for background summaries & compaction audits. Never alters your main chat or built-in subagent model settings.",
+            "settings.lbl.model": "Sidecar Model",
+            "settings.lbl.effort": "Reasoning Effort",
+            "settings.lbl.batch": "Turns per Batch",
+            "settings.lbl.batchHint": "{n} turns/batch (larger = faster, smaller = safer)",
+            "settings.sec.defaults": "Default Layout & Appearance",
+            "settings.lbl.viewMode": "Default View",
+            "settings.lbl.direction": "Default Tree Orientation",
+            "settings.dir.auto": "Auto (Vertical on narrow / Horizontal on wide)",
+            "settings.dir.horizontal": "Horizontal (Left → Right)",
+            "settings.dir.vertical": "Vertical (Top → Bottom, mobile-friendly)",
+            "settings.lbl.overlayMode": "Default Overlay Preset",
+            "settings.lbl.opacity": "Default Overlay Opacity",
+            "settings.sec.visEntry": "Entry Points & Toolbar",
+            "settings.sec.visCanvas": "Canvas, Subbar & Node Cards",
+            "settings.opt.showFloatingPill": "Show Floating Pill on Screen",
+            "settings.opt.showFloatingPill.desc": "Display the draggable '🌳 Intent Tree' pill when collapsed (you can always reopen via composer button or shortcut)",
+            "settings.opt.showInputTrigger": "Show Composer '🌳 Tree' Trigger",
+            "settings.opt.showInputTrigger.desc": "Show the compact toggle button on the right side of the DSH chat input bar",
+            "settings.opt.compactToolbar": "Compact Toolbar Mode",
+            "settings.opt.compactToolbar.desc": "Hide secondary top-bar controls (pop-out / preset sizes) for a cleaner bar",
+            "settings.opt.showSubbar": "Show Mainline Goal & Stats Subbar",
+            "settings.opt.showSubbar.desc": "Display the locked mainline goal, counters, filter buttons, and search input",
+            "settings.opt.showSegmentedProgress": "Show Segmented Progress Bar & Duration",
+            "settings.opt.showSegmentedProgress.desc": "Display the color-coded status progress bar and elapsed session duration in the subbar",
+            "settings.opt.showSessionModeBadge": "Show DSH Session Mode Badge",
+            "settings.opt.showSessionModeBadge.desc": "Display the active DSH 0.4.1 mode (Agent / Chat / Legacy / Minimal) in the subbar",
+            "settings.opt.showCompactionNodes": "Show ⚡ Compaction Gates on Graph & List",
+            "settings.opt.showCompactionNodes.desc": "Embed amber compaction gates along the timeline spine for one-click fidelity auditing",
+            "settings.opt.showPruneMarkers": "Show Tool-Prune Markers",
+            "settings.opt.showPruneMarkers.desc": "Display lightweight nodes for DSH tool-output pruning events",
+            "settings.opt.showSideBranches": "Show Side-Branch Lanes",
+            "settings.opt.showSideBranches.desc": "Turn off to focus strictly on core mainline progress without tangential branches",
+            "settings.opt.showCardQuickRecall": "Show Quick 'Quote' Button on Cards",
+            "settings.opt.showCardQuickRecall.desc": "Display the one-click Quote release button directly in each card's bottom-right corner",
+            "settings.opt.showNodeMeta": "Show Card Footer Metadata (Tokens / Tools / Open)",
+            "settings.opt.showNodeMeta.desc": "Show open issue count, token usage, and tool count at the bottom of each card",
+            "settings.opt.showTermTooltips": "Show Plain-Language Tooltips on Specialized Terms",
+            "settings.opt.showTermTooltips.desc": "Show helpful explanations when hovering over terms like Anchors, Compaction Audit, or Handoff",
+            "settings.sec.autoLlm": "Sidecar LLM Automation (Consumes Sidecar Tokens)",
+            "settings.sec.autoUx": "Window & UX Automation (0-Token Local Logic)",
+            "settings.opt.autoAnalyzeOnTurnEnd": "Auto-Summarize After Each Turn Ends",
+            "settings.opt.autoAnalyzeOnTurnEnd.desc": "Automatically refine each newly completed turn in the background via the sidecar model",
+            "settings.opt.autoAuditOnCompaction": "Auto-Audit Compaction Fidelity After Compaction",
+            "settings.opt.autoAuditOnCompaction.desc": "Can be enabled independently so tokens are only spent when context compaction happens",
+            "settings.lbl.debounce": "Auto-Trigger Debounce Delay",
+            "settings.opt.autoFollowActiveSession": "Auto-Follow Active DSH Session Switches",
+            "settings.opt.autoFollowActiveSession.desc": "Automatically switch the tree & pop-out window when you change chats in the sidebar",
+            "settings.opt.popoutAlwaysOnTop": "Pin Pop-Out Always-On-Top by Default (Windows)",
+            "settings.opt.popoutAlwaysOnTop.desc": "Keep the standalone OS floating window above other apps automatically",
+            "settings.opt.defaultHandoffHandshake": "Enable Read-Back Handshake in Handoff Pack by Default",
+            "settings.opt.defaultHandoffHandshake.desc": "Require the receiving AI to confirm goal G-01 & anchors C-xx with READY before acting",
+            "settings.opt.autoVerticalOnNarrow": "Auto-Switch to Vertical Layout on Narrow Screens (<768px)",
+            "settings.opt.autoVerticalOnNarrow.desc": "Switch to top-down vertical flow automatically on phones, tablets, and narrow panes",
+            "glossary.searchPlaceholder": "Search terms, e.g. Anchor, Sidecar, Compaction, Handshake, SSE…",
+            "glossary.all": "All Terms",
+            "glossary.cat.core": "Core Concepts",
+            "glossary.cat.guard": "Guardrails & Audit",
+            "glossary.cat.model": "Models & Cost",
+            "glossary.cat.handoff": "Handoff & Sync",
+            "glossary.cat.ui": "Windows & UI",
+            "glossary.empty": "No matching terms found. Try another keyword.",
+          },
+          "ja": {
+            "brand": "意図プロセスツリー",
+            "tab.label": "意図ツリー",
+            "pill.label": "🌳 意図ツリー",
+            "pill.turns": "{n}ターン",
+            "pill.compactions": " · {n}圧縮",
+            "trigger.label": "🌳 ツリー",
+            "btn.backCurrent": "現在の会話へ",
+            "btn.extract": "要約抽出 ({n}件)",
+            "btn.extractInc": "差分抽出",
+            "btn.stop": "停止 ({done}/{total})",
+            "btn.audit": "圧縮監査 ({n})",
+            "btn.report": "📊 レポート",
+            "btn.handoff": "📦 引継ぎ",
+            "btn.errors": "⚠ エラー ({n})",
+            "btn.autoExtract": "自動抽出",
+            "btn.refresh": "更新",
+            "btn.refreshing": "読込中…",
+            "btn.settings": "⚙️ 設定",
+            "btn.graph": "ツリー",
+            "btn.list": "リスト",
+            "btn.horizontal": "⇄ 横向き",
+            "btn.vertical": "⇅ 縦向き",
+            "btn.popout": "↗ 独立ウィンドウ",
+            "btn.fullscreen": "⛶ 全画面",
+            "btn.exitFullscreen": "✕ 全画面終了",
+            "btn.topmostOn": "📌 最前面中",
+            "btn.topmostOff": "📌 最前面",
+            "btn.opacity": "透過 {n}%",
+            "btn.quarter": "1/4",
+            "btn.half": "半分",
+            "btn.float": "フロート",
+            "btn.wide": "ワイド",
+            "btn.pillShow": "ピル: 表示",
+            "btn.pillHide": "ピル: 非表示",
+            "btn.collapse": "閉じる",
+            "btn.quote": "引用挿入",
+            "btn.origin": "先頭",
+            "btn.latest": "最新",
+            "btn.glossaryQuick": "?",
+            "model.auto": "サイドカー: 自動",
+            "effort.default": "推論: デフォルト",
+            "effort.defaultNamed": "推論: 標準({name})",
+            "effort.prefix": "推論: {name}",
+            "session.currentPrefix": "● 現在 · ",
+            "sub.mainline": "本流目標:",
+            "sub.mainlinePlaceholder": "クリックしてプロジェクト本流目標を設定・固定",
+            "sub.turns": "計 {n} ターン",
+            "sub.main": "本流 {n}",
+            "sub.side": "支流 {n}",
+            "sub.compact": "圧縮 {n}",
+            "sub.pins": "📌 アンカー {n}",
+            "sub.truncated": "上限到達 {n}",
+            "sub.openIssues": "未解決 {n}",
+            "filter.all": "すべて",
+            "filter.main": "本流",
+            "filter.side": "支流",
+            "filter.pinned": "📌 アンカー",
+            "filter.open": "未解決",
+            "filter.compact": "圧縮点",
+            "search.placeholder": "検索(/ でフォーカス)…",
+            "lane.main": "MAINLINE · 本流",
+            "lane.side": "SIDE #{n} · 支流レーン",
+            "card.main": "本流 {n}%",
+            "card.side": "支流·{topic}",
+            "card.openCount": "⚠ {n} 未解決",
+            "card.tools": " · {n}ツール",
+            "card.llmDone": "AI要約済",
+            "card.fastParse": "高速ローカル解析",
+            "compact.title": "⚡ 圧縮 #{n}",
+            "compact.prune": "✂ ツール剪定",
+            "compact.fidelity": "忠実度 {n}%",
+            "compact.missingPins": "📌 {n} アンカー欠落疑い",
+            "compact.lost": "⚠ {n} 件の欠落疑い",
+            "compact.openHint": "クリックして要約原文を確認",
+            "compact.manual": "手動",
+            "compact.auto": "自動",
+            "settings.title": "⚙️ 意図プロセスツリー · 設定",
+            "settings.tab.general": "🌐 言語と基本",
+            "settings.tab.layout": "🎨 レイアウトと表示",
+            "settings.tab.automation": "⚡ 自動化",
+            "settings.tab.glossary": "📖 用語辞典",
+            "settings.savedHint": "設定はローカル $DSH_HOME/data/dsh-intent-tree/settings.json に自動保存されます",
+            "settings.reset": "↺ 初期設定に戻す",
+            "settings.done": "完了",
+            "settings.resetOk": "すべての設定を初期値に戻しました",
+            "settings.sec.language": "表示言語（即時反映）",
+            "settings.sec.languageDesc": "OS / DeepSeek Harness の言語に自動追従するか、中国語・英語・日本語・韓国語から手動選択できます。",
+            "settings.lang.resolved": "自動検出されたシステム言語：{lang}",
+            "settings.sec.model": "独立サイドカーモデル（メイン会話と完全分離）",
+            "settings.sec.modelDesc": "本プラグインの要約・圧縮監査専用です。DSH のメイン会話や標準サブエージェント設定には一切影響しません。",
+            "settings.lbl.model": "サイドカーモデル",
+            "settings.lbl.effort": "推論強度",
+            "settings.lbl.batch": "1バッチあたりのターン数",
+            "settings.lbl.batchHint": "{n} ターン/バッチ",
+            "settings.sec.defaults": "デフォルト表示・レイアウト",
+            "settings.lbl.viewMode": "デフォルト表示形式",
+            "settings.lbl.direction": "ツリーのデフォルト向き",
+            "settings.dir.auto": "自動（狭幅は縦 / 広幅は横）",
+            "settings.dir.horizontal": "横向き（左 → 右）",
+            "settings.dir.vertical": "縦向き（上 → 下、モバイル向け）",
+            "settings.lbl.overlayMode": "デフォルト浮動ウィンドウ形式",
+            "settings.lbl.opacity": "デフォルト透明度",
+            "settings.sec.visEntry": "エントリーポイントとツールバー",
+            "settings.sec.visCanvas": "キャンバス・サブバー・カード表示",
+            "settings.opt.showFloatingPill": "画面フローティングピルを表示",
+            "settings.opt.showFloatingPill.desc": "折りたたんだ際にドラッグ可能な起動ピルを画面端に表示します",
+            "settings.opt.showInputTrigger": "入力欄の「🌳 ツリー」ボタンを表示",
+            "settings.opt.showInputTrigger.desc": "DSH チャット入力欄の右側にクイック起動ボタンを表示します",
+            "settings.opt.compactToolbar": "コンパクトツールバー",
+            "settings.opt.compactToolbar.desc": "上部バーの補助ボタンを隠してすっきり表示します",
+            "settings.opt.showSubbar": "本流目標・統計サブバーを表示",
+            "settings.opt.showSubbar.desc": "本流目標、各種カウント、フィルター、検索欄を表示します",
+            "settings.opt.showSegmentedProgress": "セグメント進捗バーと経過時間を表示",
+            "settings.opt.showSegmentedProgress.desc": "状態別の色分け進捗バーとセッション累計時間を表示します",
+            "settings.opt.showSessionModeBadge": "DSH セッションモードバッジを表示",
+            "settings.opt.showSessionModeBadge.desc": "現在の DSH モード（エージェント / チャット / レガシー等）を表示します",
+            "settings.opt.showCompactionNodes": "⚡ 圧縮ゲートノードを表示",
+            "settings.opt.showCompactionNodes.desc": "コンテキスト圧縮点を本流上にオレンジのカードとして表示します",
+            "settings.opt.showPruneMarkers": "ツール剪定（Prune）マーカーを表示",
+            "settings.opt.showPruneMarkers.desc": "古いツール出力の剪定イベントを表示します",
+            "settings.opt.showSideBranches": "支流レーンを表示",
+            "settings.opt.showSideBranches.desc": "オフにすると本流ノードのみに集中表示します",
+            "settings.opt.showCardQuickRecall": "カードに「引用挿入」ボタンを直接表示",
+            "settings.opt.showCardQuickRecall.desc": "各カード右下にワンクリック引用ボタンを表示します",
+            "settings.opt.showNodeMeta": "カード下部のメタ情報（トークン・ツール・未解決）を表示",
+            "settings.opt.showNodeMeta.desc": "未解決数やトークン消費量などをカード下部に表示します",
+            "settings.opt.showTermTooltips": "専門用語のホバー解説を表示",
+            "settings.opt.showTermTooltips.desc": "ボタンやバッジにカーソルを合わせると分かりやすい説明を表示します",
+            "settings.sec.autoLlm": "サイドカー AI 自動分析（サイドカートークン消費）",
+            "settings.sec.autoUx": "画面・ウィンドウ自動化（0 トークン）",
+            "settings.opt.autoAnalyzeOnTurnEnd": "各ターン終了後に自動で要約抽出",
+            "settings.opt.autoAnalyzeOnTurnEnd.desc": "新しいターンが完了するたびにバックグラウンドで構造化要約を補完します",
+            "settings.opt.autoAuditOnCompaction": "圧縮完了後に自動で忠実度監査を実行",
+            "settings.opt.autoAuditOnCompaction.desc": "通常ターンでは消費せず、圧縮発生時のみ要件漏れを自動チェックできます",
+            "settings.lbl.debounce": "自動実行デバウンス遅延",
+            "settings.opt.autoFollowActiveSession": "アクティブな DSH 会話の切り替えに自動追従",
+            "settings.opt.autoFollowActiveSession.desc": "サイドバーで会話を切り替えるとツリーも自動で同期します",
+            "settings.opt.popoutAlwaysOnTop": "独立ウィンドウ起動時にデフォルトで最前面表示（Windows）",
+            "settings.opt.popoutAlwaysOnTop.desc": "別アプリ作業中も常に最前面に固定表示します",
+            "settings.opt.defaultHandoffHandshake": "引継ぎパックで「復唱ハンドシェイク」を標準有効",
+            "settings.opt.defaultHandoffHandshake.desc": "新会話の AI に目標 G-01 と制約 C-xx を復唱確認（READY）させてから着手します",
+            "settings.opt.autoVerticalOnNarrow": "狭幅画面（<768px）で自動的に縦向きツリーへ切替",
+            "settings.opt.autoVerticalOnNarrow.desc": "スマホやタブレット等の狭い画面で自動的に縦スクロール表示にします",
+            "glossary.searchPlaceholder": "用語を検索（例：アンカー、サイドカー、圧縮、ハンドシェイク…）",
+            "glossary.all": "すべて",
+            "glossary.cat.core": "基本概念",
+            "glossary.cat.guard": "忘却防止・監査",
+            "glossary.cat.model": "モデルとコスト",
+            "glossary.cat.handoff": "引継ぎ・連携",
+            "glossary.cat.ui": "画面と操作",
+            "glossary.empty": "一致する用語が見つかりませんでした。",
+          },
+          "ko": {
+            "brand": "의도 프로세스 트리",
+            "tab.label": "의도 트리",
+            "pill.label": "🌳 의도 트리",
+            "pill.turns": "{n}턴",
+            "pill.compactions": " · {n}압축",
+            "trigger.label": "🌳 트리",
+            "btn.backCurrent": "현재 대화로",
+            "btn.extract": "요약 추출 ({n}대기)",
+            "btn.extractInc": "증분 추출",
+            "btn.stop": "중지 ({done}/{total})",
+            "btn.audit": "압축 감사 ({n})",
+            "btn.report": "📊 리포트",
+            "btn.handoff": "📦 인수인계",
+            "btn.errors": "⚠ 오류 ({n})",
+            "btn.autoExtract": "자동 추출",
+            "btn.refresh": "새로고침",
+            "btn.refreshing": "불러오는 중…",
+            "btn.settings": "⚙️ 설정",
+            "btn.graph": "트리",
+            "btn.list": "목록",
+            "btn.horizontal": "⇄ 가로",
+            "btn.vertical": "⇅ 세로",
+            "btn.popout": "↗ 팝아웃 창",
+            "btn.fullscreen": "⛶ 전체화면",
+            "btn.exitFullscreen": "✕ 전체화면 종료",
+            "btn.topmostOn": "📌 항상 위",
+            "btn.topmostOff": "📌 위 고정",
+            "btn.opacity": "투명도 {n}%",
+            "btn.quarter": "1/4",
+            "btn.half": "절반",
+            "btn.float": "플로팅",
+            "btn.wide": "넓게",
+            "btn.pillShow": "배지: 표시",
+            "btn.pillHide": "배지: 숨김",
+            "btn.collapse": "접기",
+            "btn.quote": "인용 삽입",
+            "btn.origin": "처음",
+            "btn.latest": "최신 턴",
+            "btn.glossaryQuick": "?",
+            "model.auto": "사이드카: 자동 선택",
+            "effort.default": "추론: 기본값",
+            "effort.defaultNamed": "추론: 기본({name})",
+            "effort.prefix": "추론: {name}",
+            "session.currentPrefix": "● 현재 · ",
+            "sub.mainline": "메인 목표:",
+            "sub.mainlinePlaceholder": "클릭하여 프로젝트 핵심 목표 설정 및 고정",
+            "sub.turns": "총 {n}턴",
+            "sub.main": "메인 {n}",
+            "sub.side": "지선 {n}",
+            "sub.compact": "압축 {n}",
+            "sub.pins": "📌 앵커 {n}",
+            "sub.truncated": "한도 도달 {n}",
+            "sub.openIssues": "미해결 {n}",
+            "filter.all": "전체",
+            "filter.main": "메인",
+            "filter.side": "지선",
+            "filter.pinned": "📌 앵커",
+            "filter.open": "미해결",
+            "filter.compact": "압축점",
+            "search.placeholder": "검색(/ 포커스)…",
+            "lane.main": "MAINLINE · 핵심 본류",
+            "lane.side": "SIDE #{n} · 분기 레인",
+            "card.main": "메인 {n}%",
+            "card.side": "지선·{topic}",
+            "card.openCount": "⚠ {n} 미해결",
+            "card.tools": " · 도구 {n}",
+            "card.llmDone": "AI 요약됨",
+            "card.fastParse": "로컬 고속 분석",
+            "compact.title": "⚡ 압축 #{n}",
+            "compact.prune": "✂ 도구 정리",
+            "compact.fidelity": "보존율 {n}%",
+            "compact.missingPins": "📌 {n} 앵커 누락 의심",
+            "compact.lost": "⚠ {n}건 누락 의심",
+            "compact.openHint": "클릭하여 요약 원문 보기",
+            "compact.manual": "수동",
+            "compact.auto": "자동",
+            "settings.title": "⚙️ 의도 프로세스 트리 · 설정",
+            "settings.tab.general": "🌐 언어 및 기본",
+            "settings.tab.layout": "🎨 레이아웃 및 표시",
+            "settings.tab.automation": "⚡ 자동화 정책",
+            "settings.tab.glossary": "📖 용어 사전",
+            "settings.savedHint": "설정은 로컬 $DSH_HOME/data/dsh-intent-tree/settings.json 에 자동 저장됩니다",
+            "settings.reset": "↺ 기본값 복원",
+            "settings.done": "완료",
+            "settings.resetOk": "모든 설정이 기본값으로 복원되었습니다",
+            "settings.sec.language": "인터페이스 언어 (즉시 적용)",
+            "settings.sec.languageDesc": "시스템/DSH 언어에 자동 맞추거나 중국어·영어·일본어·한국어를 직접 선택할 수 있습니다.",
+            "settings.lang.resolved": "자동 감지된 시스템 언어: {lang}",
+            "settings.sec.model": "독립 사이드카 모델 (메인 대화와 100% 격리)",
+            "settings.sec.modelDesc": "플러그인 백그라운드 요약 및 압축 감사 전용이며, DSH 메인 대화나 기본 서브에이전트 설정을 변경하지 않습니다.",
+            "settings.lbl.model": "사이드카 모델",
+            "settings.lbl.effort": "추론 강도",
+            "settings.lbl.batch": "배치당 턴 수",
+            "settings.lbl.batchHint": "배치당 {n}턴",
+            "settings.sec.defaults": "기본 레이아웃 및 표시값",
+            "settings.lbl.viewMode": "기본 보기",
+            "settings.lbl.direction": "기본 트리 방향",
+            "settings.dir.auto": "자동 (좁은 화면 세로 / 넓은 화면 가로)",
+            "settings.dir.horizontal": "가로 (좌 → 우)",
+            "settings.dir.vertical": "세로 (상 → 하, 모바일 추천)",
+            "settings.lbl.overlayMode": "기본 플로팅 창 크기",
+            "settings.lbl.opacity": "기본 투명도",
+            "settings.sec.visEntry": "진입점 및 툴바",
+            "settings.sec.visCanvas": "캔버스·서브바·카드 표시",
+            "settings.opt.showFloatingPill": "화면 플로팅 배지 표시",
+            "settings.opt.showFloatingPill.desc": "창을 접었을 때 화면 모서리에 드래그 가능한 배지를 표시합니다",
+            "settings.opt.showInputTrigger": "입력창 오른쪽 '🌳 트리' 버튼 표시",
+            "settings.opt.showInputTrigger.desc": "DSH 채팅 입력창 우측에 빠른 열기 버튼을 표시합니다",
+            "settings.opt.compactToolbar": "컴팩트 툴바 모드",
+            "settings.opt.compactToolbar.desc": "상단 바의 보조 버튼을 숨겨 깔끔하게 유지합니다",
+            "settings.opt.showSubbar": "메인 목표 및 통계 서브바 표시",
+            "settings.opt.showSubbar.desc": "고정 목표, 턴 통계, 필터 및 검색 입력창을 표시합니다",
+            "settings.opt.showSegmentedProgress": "분할 진행률 막대 및 경과 시간 표시",
+            "settings.opt.showSegmentedProgress.desc": "상태별 색상 진행률 막대와 총 소요 시간을 표시합니다",
+            "settings.opt.showSessionModeBadge": "DSH 세션 모드 배지 표시",
+            "settings.opt.showSessionModeBadge.desc": "현재 DSH 모드(에이전트 / 채팅 / 레거시 등)를 표시합니다",
+            "settings.opt.showCompactionNodes": "⚡ 압축 게이트 노드 표시",
+            "settings.opt.showCompactionNodes.desc": "컨텍스트 압축 지점을 메인라인에 주황색 카드로 표시합니다",
+            "settings.opt.showPruneMarkers": "도구 정리(Prune) 마커 표시",
+            "settings.opt.showPruneMarkers.desc": "오래된 도구 출력 정리 이벤트를 표시합니다",
+            "settings.opt.showSideBranches": "지선 레인 표시",
+            "settings.opt.showSideBranches.desc": "끄면 핵심 메인라인 노드에만 집중해서 볼 수 있습니다",
+            "settings.opt.showCardQuickRecall": "카드에 '인용 삽입' 버튼 직접 표시",
+            "settings.opt.showCardQuickRecall.desc": "각 노드 카드 우하단에 원클릭 인용 버튼을 표시합니다",
+            "settings.opt.showNodeMeta": "카드 하단 메타정보 표시 (토큰 / 도구 / 미해결)",
+            "settings.opt.showNodeMeta.desc": "미해결 항목 수, 토큰 사용량, 도구 호출 횟수를 표시합니다",
+            "settings.opt.showTermTooltips": "전문 용어 마우스 오버 설명 표시",
+            "settings.opt.showTermTooltips.desc": "앵커·압축 감사·인수인계 등의 버튼에 마우스를 올리면 쉬운 설명을 보여줍니다",
+            "settings.sec.autoLlm": "사이드카 AI 자동 분석 (사이드카 토큰 소모)",
+            "settings.sec.autoUx": "화면·창 자동화 (0 토큰 로컬 동작)",
+            "settings.opt.autoAnalyzeOnTurnEnd": "매 턴 종료 시 자동으로 요약 추출",
+            "settings.opt.autoAnalyzeOnTurnEnd.desc": "새 턴이 끝날 때마다 백그라운드에서 구조화 요약을 자동 보완합니다",
+            "settings.opt.autoAuditOnCompaction": "컨텍스트 압축 완료 후 자동으로 보존율 감사",
+            "settings.opt.autoAuditOnCompaction.desc": "평소 토큰을 아끼고 압축 발생 시에만 누락 요구사항을 자동 점검합니다",
+            "settings.lbl.debounce": "자동 실행 디바운스 지연",
+            "settings.opt.autoFollowActiveSession": "활성 DSH 세션 전환 자동 따라가기",
+            "settings.opt.autoFollowActiveSession.desc": "사이드바에서 대화를 바꾸면 트리와 팝아웃 창도 함께 전환됩니다",
+            "settings.opt.popoutAlwaysOnTop": "팝아웃 창 열 때 기본 항상 위 고정 (Windows)",
+            "settings.opt.popoutAlwaysOnTop.desc": "독립 창을 다른 앱 위에 자동으로 고정 표시합니다",
+            "settings.opt.defaultHandoffHandshake": "인수인계 팩에 '복창 핸드셰이크' 기본 활성화",
+            "settings.opt.defaultHandoffHandshake.desc": "새 대화 AI가 목표 G-01과 제약 C-xx를 확인(READY)한 뒤 작업하도록 합니다",
+            "settings.opt.autoVerticalOnNarrow": "좁은 화면(<768px)에서 자동으로 세로 트리 전환",
+            "settings.opt.autoVerticalOnNarrow.desc": "모바일·태블릿 등 좁은 화면에서 자동으로 세로 흐름으로 전환합니다",
+            "glossary.searchPlaceholder": "용어 검색 (예: 앵커, 사이드카, 압축, 핸드셰이크…)",
+            "glossary.all": "전체 용어",
+            "glossary.cat.core": "핵심 개념",
+            "glossary.cat.guard": "망각 방지·감사",
+            "glossary.cat.model": "모델 및 비용",
+            "glossary.cat.handoff": "인수인계·연동",
+            "glossary.cat.ui": "창 및 UI",
+            "glossary.empty": "일치하는 용어가 없습니다.",
+          },
+        };
+
+        /* ── 13-Term Localized Glossary (plain-language explanations across 5 languages) ── */
+        const GLOSSARY_TERMS = [
+          {
+            id: "intent_tree",
+            icon: "🌳",
+            cat: "core",
+            "zh-CN": { term: "原意进程树 (Intent Tree)", summary: "把几十到几百轮长对话，自动浓缩成“每轮我要求什么 / AI 做了什么 / 还剩什么没解决”的全局任务图。", detail: "只读会话日志，完全不改动原聊天记录。打开老会话先用本地算法 0 Token 秒出图，点「提炼摘要」后再用旁路模型深度总结。" },
+            "zh-TW": { term: "原意進程樹 (Intent Tree)", summary: "把幾十到幾百輪長對話，自動濃縮成「每輪要求 / 完成內容 / 未決事項」的全域任務圖。", detail: "唯讀會話日誌，不改動原對話。先以本地演算法 0 Token 秒出圖，再按需透過旁路模型深度提煉。" },
+            "en": { term: "Intent Tree", summary: "Distills 50–200+ turn conversations into a visual map of what you asked, what was done, and what remains unresolved.", detail: "Read-only over session logs — never mutates your chat. Opens instantaneously with 0-token local parsing, with opt-in sidecar LLM summarization." },
+            "ja": { term: "意図プロセスツリー (Intent Tree)", summary: "数十〜数百ターンの長い会話を「依頼内容・実施結果・未解決事項」の構造化マップに可視化します。", detail: "会話ログは読み取り専用で本体に影響しません。初回は 0 トークンのローカル解析で即時表示され、必要時のみサイドカー AI で深掘り要約できます。" },
+            "ko": { term: "의도 프로세스 트리 (Intent Tree)", summary: "수십~수백 턴의 긴 대화를 '요청 내용 / 수행 결과 / 미해결 항목' 구조 지도로 자동 요약합니다.", detail: "세션 로그를 읽기 전용으로만 조회하며 원본 대화를 수정하지 않습니다. 열자마자 0토큰 로컬 분석으로 즉시 표시됩니다." },
+          },
+          {
+            id: "mainline_side",
+            icon: "🔀",
+            cat: "core",
+            "zh-CN": { term: "主线 & 支线泳道 (Mainline / Side Lanes)", summary: "蓝色实线是推进核心目标的「主线」，紫色虚线是临时排错、查资料、盘点进度等「支线」。", detail: "防止临时岔开的话题把核心开发脉络搅乱。点击顶部「🎯 主线」可锁定项目核心目标，也可在详情抽屉手动改归属。" },
+            "zh-TW": { term: "主線與支線泳道 (Mainline / Side Lanes)", summary: "藍色實線為推進核心目標的「主線」，紫色虛線為臨時排錯、查資料、盤點進度等「支線」。", detail: "避免臨時岔題干擾主軸，可鎖定專案主線目標或手動調整節點歸屬。" },
+            "en": { term: "Mainline & Side-Branch Lanes", summary: "Solid blue tracks your core deliverable (Mainline); dashed purple isolates tangential debugging, lookups, and audits (Side Lanes).", detail: "Keeps side detours from cluttering the main thread. Lock your project goal in the subbar or reassign any node manually." },
+            "ja": { term: "本流 & 支流レーン (Mainline / Side)", summary: "青い実線が核心タスク（本流）、紫の破線が調査・環境トラブル・進捗確認などの寄り道（支流）です。", detail: "脱線した話題が本流を汚すのを防ぎます。サブバーで本流目標を固定したり、ノードの所属を手動変更できます。" },
+            "ko": { term: "메인라인 & 지선 레인 (Mainline / Side)", summary: "파란 실선은 핵심 목표(메인라인), 보라 점선은 임시 디버깅·자료 검색·진행 점검(지선)으로 자동 분리됩니다.", detail: "임시 분기가 핵심 흐름을 흐리지 않도록 보호하며, 상단에서 핵심 목표를 고정하거나 노드를 수동 이동할 수 있습니다." },
+          },
+          {
+            id: "sidecar_model",
+            icon: "🎛️",
+            cat: "model",
+            "zh-CN": { term: "独立旁路模型 (Isolated Sidecar Model)", summary: "专门给本插件后台写摘要和审压缩用的模型，和 DSH 主对话、原生子代理 100% 隔离。", detail: "在这里切换任何模型或关闭推理，绝不会影响你在 DSH 里正常聊天或调用系统子代理所使用的模型。设为「自动优选」时会优先使用 DSH 0.4 官方辅助模型。" },
+            "zh-TW": { term: "獨立旁路模型 (Isolated Sidecar Model)", summary: "專供本插件後台摘要與壓縮審計使用的模型，與 DSH 主對話、原生子代理完全隔離。", detail: "此處切換模型絕不會影響主對話設定；設為「自動優選」時會優先複用 DSH 0.4 官方輔助模型。" },
+            "en": { term: "Isolated Sidecar Model", summary: "A dedicated background model used solely by this plugin for summaries & compaction audits — 100% isolated from your main chat.", detail: "Changing it never modifies DSH's main chat or built-in subagent model. In Auto mode, it automatically respects DSH 0.4's auxiliaryModel." },
+            "ja": { term: "独立サイドカーモデル (Sidecar Model)", summary: "本プラグインの要約・圧縮監査専用のバックグラウンドモデルで、メイン会話や標準サブエージェントとは完全に分離されています。", detail: "ここでモデルを変更しても通常会話の設定には影響しません。自動モードでは DSH 0.4 の auxiliaryModel を優先参照します。" },
+            "ko": { term: "독립 사이드카 모델 (Sidecar Model)", summary: "이 플러그인의 요약 및 압축 감사 전용 백그라운드 모델로, 메인 대화 및 기본 서브에이전트와 100% 분리됩니다.", detail: "여기서 모델을 바꿔도 DSH 메인 대화 설정에 영향을 주지 않으며, 자동 모드에서는 DSH 0.4 auxiliaryModel을 우선 사용합니다." },
+          },
+          {
+            id: "reasoning_effort",
+            icon: "🧠",
+            cat: "model",
+            "zh-CN": { term: "独立推理强度 (Reasoning Effort)", summary: "控制旁路模型提炼摘要时的思考深度（如 off / low / medium / high / max），仅对本插件生效。", detail: "摘要/审计通常推荐 low 或 medium 兼顾速度与精度；若思考模型触达 max-tokens 上限，插件会自动降档重试避免截断。" },
+            "zh-TW": { term: "獨立推理強度 (Reasoning Effort)", summary: "控制旁路模型提煉摘要時的思考深度，僅對本插件生效。", detail: "通常建議 low 或 medium；若觸及 max-tokens 上限，插件會自動降檔重試。" },
+            "en": { term: "Reasoning Effort", summary: "Controls how deeply the sidecar model thinks (e.g., off / low / medium / high / max) strictly for this plugin.", detail: "Low or medium is usually ideal for summaries. If a thinking model hits max-tokens, the plugin automatically steps down effort and retries." },
+            "ja": { term: "推論強度 (Reasoning Effort)", summary: "サイドカーモデルが要約・監査する際の思考レベル（off / low / medium / high / max）を個別調整します。", detail: "通常は low〜medium が高速かつ安定です。max-tokens 超過時は自動で強度を下げて再試行します。" },
+            "ko": { term: "추론 강도 (Reasoning Effort)", summary: "사이드카 모델이 요약·감사할 때의 사고 깊이(off / low / medium / high / max)를 플러그인 전용으로 조절합니다.", detail: "보통 low~medium이 빠르고 안정적이며, max-tokens 도달 시 자동으로 단계를 낮춰 재시도합니다." },
+          },
+          {
+            id: "compaction_audit",
+            icon: "⚡",
+            cat: "guard",
+            "zh-CN": { term: "压缩点 & 压缩保真度审计 (Compaction Audit)", summary: "透视 DSH 上下文压缩到底摘了什么、有没有漏掉你的关键原话，并给出 0~100 保真度评分。", detail: "长对话触发压缩后，摘要常会悄无声息吃掉早期要求。点开橙色「⚡ 压缩 #N」卡片即可看摘要原文，点「审计压缩」逐条揪出遗漏项并一键召回。" },
+            "zh-TW": { term: "壓縮點與壓縮保真度審計 (Compaction Audit)", summary: "透視 DSH 上下文壓縮摘要全文，核查是否遺漏關鍵原意並給予 0~100 保真評分。", detail: "點開橘色「⚡ 壓縮 #N」卡片即可看摘要原文與遺漏清單，並一鍵召回。" },
+            "en": { term: "Compaction Gate & Fidelity Audit", summary: "Opens the black box of DSH context compaction: inspect raw summaries, score fidelity (0–100), and catch dropped requirements.", detail: "Click any amber '⚡ Compact #N' gate to view covered turns, reclaimed tokens, omitted requirements, and recall them with one click." },
+            "ja": { term: "圧縮点・忠実度監査 (Compaction Audit)", summary: "DSH のコンテキスト圧縮要約を可視化し、元の要件が抜け落ちていないか 0〜100 点で監査します。", detail: "オレンジ色の「⚡ 圧縮 #N」カードから要約原文や漏れ項目を確認し、ワンクリックで会話へ復元できます。" },
+            "ko": { term: "압축 게이트 및 보존율 감사 (Compaction Audit)", summary: "DSH 컨텍스트 압축 요약을 투명하게 확인하고, 누락된 요구사항을 찾아 0~100점 보존율로 평가합니다.", detail: "주황색 '⚡ 압축 #N' 카드를 열어 요약 원문과 누락 항목을 확인하고 원클릭으로 복구할 수 있습니다." },
+          },
+          {
+            id: "intent_anchor",
+            icon: "📌",
+            cat: "guard",
+            "zh-CN": { term: "原意锚点 (Pinned Intent Anchors)", summary: "把你定下的“死规矩/硬约束”钉选起来，每次压缩自动零成本先检查它有没有被摘要漏掉。", detail: "在任意轮次卡片点 📌 或在报告中心添加全局约束。一旦压缩摘要没覆盖某条锚点，立刻亮起「📌 N 锚点疑漏」红灯告警。" },
+            "zh-TW": { term: "原意錨點 (Pinned Intent Anchors)", summary: "把不可違背的硬約束釘選起來，每次壓縮先以零成本自動檢漏。", detail: "在節點卡片點 📌 或於報告中心新增全域約束，壓縮漏掉立刻告警。" },
+            "en": { term: "Pinned Intent Anchors", summary: "Pin non-negotiable requirements so every compaction automatically checks (at 0 token cost) whether your rule survived.", detail: "Click 📌 on any turn card or add custom global rules in the Report Center. Missing anchors light up immediately for one-click recall." },
+            "ja": { term: "意図アンカー (Pinned Intent Anchors)", summary: "絶対に破られたくない制約をピン留めし、圧縮のたびに 0 トークンで抜け漏れを自動チェックします。", detail: "任意のターンカードの 📌 またはレポート画面から登録でき、圧縮要約から消えると即座に警告します。" },
+            "ko": { term: "의도 앵커 (Pinned Intent Anchors)", summary: "절대 잊히면 안 되는 핵심 제약을 핀으로 고정해 매 압축마다 0토큰으로 누락 여부를 자동 검사합니다.", detail: "카드에서 📌을 누르거나 리포트에서 전역 규칙을 추가하면 압축 시 누락 즉시 경고가 뜹니다." },
+          },
+          {
+            id: "quote_recall",
+            icon: "📎",
+            cat: "handoff",
+            "zh-CN": { term: "引用释放 / 引用块召回 (Quote Recall)", summary: "把选中的某轮概括、遗漏原意或另一场历史会话的节点，一键塞进当前 DSH 聊天输入框。", detail: "会优先以 DSH 原生 Quote 引用胶囊形式注入，不占你手动复制粘贴的时间；也支持底部多选批量释放或从跨屏浮窗实时回填。" },
+            "zh-TW": { term: "引用釋放 / 引用塊召回 (Quote Recall)", summary: "把選中的輪次概括、遺漏原意或歷史會話節點，一鍵注入目前 DSH 輸入框。", detail: "優先以 DSH 原生 Quote 膠囊注入，支援多選批次釋放與跨屏浮窗回填。" },
+            "en": { term: "Quote Release / Recall", summary: "Injects any turn summary, omitted requirement, or node from another historical session straight into your active DSH composer.", detail: "Uses DSH's native Quote chip (with draft/clipboard fallbacks), supporting single, multi-select batch, and cross-window SSE recall." },
+            "ja": { term: "引用挿入 / リコール (Quote Recall)", summary: "選んだターンの要約や漏れ要件、別セッションのノードをワンクリックで現在の DSH 入力欄に差し込みます。", detail: "DSH ネイティブの Quote チップとして挿入され、複数選択の一括挿入や独立ウィンドウからの連携にも対応します。" },
+            "ko": { term: "인용 삽입 / 리콜 (Quote Recall)", summary: "선택한 턴 요약, 누락 요구사항, 다른 과거 세션의 노드를 현재 DSH 입력창에 원클릭으로 삽입합니다.", detail: "DSH 기본 Quote 칩 형태로 주입되며 다중 선택 일괄 삽입과 팝아웃 창 실시간 연동을 지원합니다." },
+          },
+          {
+            id: "handoff_handshake",
+            icon: "📦",
+            cat: "handoff",
+            "zh-CN": { term: "回读握手交接包 (Read-Back Handshake Handoff)", summary: "百轮老会话上下文满载变慢时，一键打包全量上下文接力给新会话，并要求新 AI 先复述确认 READY 再开工。", detail: "交接包自动编号主线目标 G-01、硬约束 C-xx、未决缺口 Q-xx、官方任务进度与核心文件，避免新开会话“瞎猜乱改”。" },
+            "zh-TW": { term: "回讀握手交接包 (Read-Back Handshake Handoff)", summary: "長會話滿載時一鍵打包交接給新會話，要求新 AI 先複述確認 READY 再動工。", detail: "自動編號目標 G-01、硬約束 C-xx、未決缺口 Q-xx 與核心檔案索引。" },
+            "en": { term: "Read-Back Handshake Handoff Pack", summary: "Packages goal G-01, anchors C-xx, open gaps Q-xx, task progress, and key files for a fresh session — requiring 'READY' read-back before edits.", detail: "Solves sluggish saturated sessions without losing requirements or letting the new agent guess blindly." },
+            "ja": { term: "復唱ハンドシェイク引継ぎパック (Handoff Pack)", summary: "長大化した会話から新セッションへ無損失で引き継ぐ構造化プロンプトを生成し、新 AI に READY 確認を求めます。", detail: "目標 G-01・制約 C-xx・未解決 Q-xx・主要ファイルを自動番号付けして誤作業を防ぎます。" },
+            "ko": { term: "복창 핸드셰이크 인수인계 팩 (Handoff Pack)", summary: "포화된 긴 대화를 새 세션으로 손실 없이 넘기며, 새 AI가 목표 G-01과 제약 C-xx를 복창 확인(READY)한 뒤 시작하게 합니다.", detail: "핵심 목표, 고정 앵커, 미해결 항목, 공식 태스크 진행률, 주요 파일 목록을 한 번에 정리합니다." },
+          },
+          {
+            id: "context_radar",
+            icon: "📈",
+            cat: "guard",
+            "zh-CN": { term: "上下文水位锯齿雷达 (Context Sawtooth Radar)", summary: "报告中心内置的纯 SVG 图表，像心电图一样展示每轮 Token 增长、缓存命中率与每次压缩后的回落。", detail: "点击图表中的任意柱条即可直接跳到对应轮次，快速定位哪一轮突然暴涨 Token 或频发工具报错。" },
+            "zh-TW": { term: "上下文水位鋸齒雷達 (Context Sawtooth Radar)", summary: "報告中心內建的純 SVG 圖表，呈現每輪 Token 增長、快取命中率與壓縮回落走勢。", detail: "點擊圖表中任意長條即可跳轉至對應輪次。" },
+            "en": { term: "Context Sawtooth Radar", summary: "Zero-dependency SVG chart in the Report Center visualizing per-turn token growth, cache hit rate, tool errors, and compaction drops.", detail: "Click any bar to jump straight to that turn and spot sudden context spikes or error bursts." },
+            "ja": { term: "コンテキスト水位ノコギリレーダー (Sawtooth Radar)", summary: "各ターンのトークン増加・キャッシュヒット率・圧縮による低下を SVG グラフで一望できます。", detail: "バーをクリックすると該当ターンへ直接ジャンプでき、急増箇所を即座に特定できます。" },
+            "ko": { term: "컨텍스트 톱니 레이더 (Sawtooth Radar)", summary: "리포트 센터의 SVG 차트로 턴별 토큰 증가, 캐시 적중률, 도구 오류, 압축 지점을 한눈에 보여줍니다.", detail: "막대를 클릭하면 해당 턴으로 바로 이동해 급증 원인을 빠르게 찾을 수 있습니다." },
+          },
+          {
+            id: "verbatim_peek",
+            icon: "🔍",
+            cat: "core",
+            "zh-CN": { term: "无损原文透视 (Lossless Verbatim Peek)", summary: "节点抽屉里的「📜 本轮无损原文」开关，按需 0ms 调出你当轮逐字原话、工具调用与助手完整回复。", detail: "平时只看高密度概括保持简洁，怀疑概括不够细时一键展开原话，并可单独把原话 Quote 回输入框。" },
+            "zh-TW": { term: "無損原文透視 (Lossless Verbatim Peek)", summary: "在節點抽屜按需 0ms 展開當輪逐字原話、工具呼叫與助手完整回覆。", detail: "平時看高密度概括，需要核對細節時一鍵展開原文並可單獨引用。" },
+            "en": { term: "Lossless Verbatim Peek", summary: "Expand '📜 Verbatim' inside any node drawer to inspect exact original user prompts, tool calls, todos, and full replies on demand.", detail: "Keeps the main tree fast & compact while preserving 100% lossless access to raw transcripts." },
+            "ja": { term: "無損失原文プレビュー (Verbatim Peek)", summary: "ノード詳細から必要な時だけ元の発話・ツール履歴・完全な応答を 0ms で展開確認できます。", detail: "普段は簡潔な要約を見つつ、正確な文言確認や原文の直接引用が可能です。" },
+            "ko": { term: "무손실 원문 미리보기 (Verbatim Peek)", summary: "노드 상세에서 필요할 때만 해당 턴의 원본 사용자 발화, 도구 기록, 전체 응답을 0ms로 펼쳐 봅니다.", detail: "평소엔 간결한 요약을 보다가 정확한 원문 대조나 직접 인용이 필요할 때 즉시 확인할 수 있습니다." },
+          },
+          {
+            id: "official_timeline",
+            icon: "🌿",
+            cat: "handoff",
+            "zh-CN": { term: "官方任务树融合 & 轨迹直达", summary: "自动吸收 DSH 0.4 官方 @deepseek-ai/dsh-timeline 的任务进度，并支持点「🎯 跳至轨迹」直达工具调用。", detail: "官方任务树管 AI 前向计划，原意树管全轮次客观审计与防遗忘，两者互补联动。" },
+            "zh-TW": { term: "官方任務樹融合與軌跡直達", summary: "自動吸收 DSH 0.4 官方任務樹進度，並支援點「🎯 跳至軌跡」直達工具呼叫。", detail: "官方管前向計畫，原意樹管全輪次客觀審計與防遺忘，兩者互補。" },
+            "en": { term: "Official Task Tree Sync & Trajectory Jump", summary: "Ingests DSH 0.4 @deepseek-ai/dsh-timeline progress automatically and lets you click '🎯' to jump directly into DSH's Trajectory view.", detail: "Official timeline tracks forward agent plans; Intent Tree audits objective full-history user intent — working together seamlessly." },
+            "ja": { term: "公式タスクツリー統合・軌跡ジャンプ", summary: "DSH 0.4 公式 @deepseek-ai/dsh-timeline の進捗を自動取り込みし、「🎯」から公式軌跡ビューへ直接ジャンプできます。", detail: "公式は前方計画、本プラグインは履歴全体の客観監査を担い相互補完します。" },
+            "ko": { term: "공식 태스크 트리 동기화 및 궤적 점프", summary: "DSH 0.4 공식 @deepseek-ai/dsh-timeline 진행률을 자동 병합하고 '🎯' 버튼으로 공식 궤적 뷰로 바로 이동합니다.", detail: "공식 트리는 전방 계획을, 의도 트리는 전체 이력의 객관적 감사를 담당해 상호 보완합니다." },
+          },
+          {
+            id: "popout_sse",
+            icon: "🪟",
+            cat: "ui",
+            "zh-CN": { term: "跨屏独立浮窗 & SSE 桥接", summary: "把原意树弹成一个独立系统窗口，可拖到副屏或始终置顶；通过本机 SSE 实时通道直接把引用回填进 DSH。", detail: "仅使用限本机 Loopback（127.0.0.1）的短期令牌，不暴露 DSH 主 Cookie，Windows 支持一键 📌 窗口置顶。" },
+            "zh-TW": { term: "跨屏獨立浮窗與 SSE 橋接", summary: "將原意樹彈出為獨立系統視窗，可拖至副屏或始終置頂，並透過本機 SSE 通道即時回填引用。", detail: "僅限本機 127.0.0.1 短期權杖，安全零外洩。" },
+            "en": { term: "Screen-Wide Pop-Out & Local SSE Bridge", summary: "Detaches Intent Tree into a toolbar-free OS window (multi-monitor / Windows Always-On-Top / Web Document PiP) synced over a <5ms local SSE bridge.", detail: "Protected by loopback-only 256-bit tokens — never exposes DSH master cookies, yet one-click Quote recall still types straight into DSH." },
+            "ja": { term: "独立フローティングウィンドウ & SSE ブリッジ", summary: "DSH ウィンドウの外へ切り離してマルチモニターや最前面表示ができ、ローカル SSE 経由で引用を即時連携します。", detail: "127.0.0.1 限定の短期トークンで保護され、マスター Cookie を露出しません。" },
+            "ko": { term: "독립 팝아웃 창 & 로컬 SSE 브리지", summary: "DSH 창 밖으로 분리해 듀얼 모니터나 항상 위 고정이 가능하며, 로컬 SSE로 인용을 즉시 입력창에 전달합니다.", detail: "로컬 루프백(127.0.0.1) 전용 토큰으로 안전하게 보호됩니다." },
+          },
+          {
+            id: "lowered_cap",
+            icon: "⚠️",
+            cat: "model",
+            "zh-CN": { term: "上限截断 / 动态下调上限 (Lowered max-tokens Cap)", summary: "DSH 0.4.1+ 在上下文快满时会自动调低单轮最大输出 Token，插件会标出实际被下调后的上限数值。", detail: "当某轮出现「上限截断」徽标时，说明模型可能还没说完就被截断了，建议检查末尾内容或及时打包「📦 交接」开启新会话。" },
+            "zh-TW": { term: "上限截斷 / 動態下調上限 (Lowered max-tokens Cap)", summary: "DSH 0.4.1+ 在上下文接近上限時會自動下調最大輸出 Token，插件會標示實際下調後的上限。", detail: "出現「上限截斷」徽標代表回覆可能未完整結束，建議核對或使用「📦 交接」開新會話。" },
+            "en": { term: "Lowered max-tokens Cap", summary: "DSH 0.4.1+ automatically lowers output token caps when the context window nears full; Intent Tree surfaces the exact lowered cap.", detail: "If you see 'Cap Hit', the reply may have been truncated mid-thought — inspect it or generate a '📦 Handoff' pack for a fresh session." },
+            "ja": { term: "動的出力上限引き下げ (Lowered max-tokens Cap)", summary: "DSH 0.4.1+ がコンテキスト残量不足で出力上限を自動引き下げた際、実際の引き下げ値と截断リスクを明示します。", detail: "「上限到達」が出た場合は途中で応答が切れた可能性があるため、確認や「📦 引継ぎ」をおすすめします。" },
+            "ko": { term: "동적 출력 한도 하향 (Lowered max-tokens Cap)", summary: "DSH 0.4.1+에서 컨텍스트 여유가 부족해 출력 한도를 자동 하향할 때 실제 하향 수치를 표시합니다.", detail: "'한도 도달' 배지가 보이면 응답이 중간에 잘렸을 수 있으니 확인하거나 '📦 인수인계'로 새 대화를 시작하세요." },
+          },
+        ];
+
+        function createTranslator(langPref, hostTagOverride) {
+          const eff = resolveEffectiveLocale(langPref, hostTagOverride);
+          const pack = I18N_PACKS[eff] || I18N_PACKS["zh-CN"];
+          const tr = (key, vars) => {
+            let s = pack[key] ?? I18N_PACKS["en"][key] ?? I18N_PACKS["zh-CN"][key] ?? key;
+            if (vars && typeof vars === "object") {
+              for (const k of Object.keys(vars)) {
+                s = s.split("{" + k + "}").join(String(vars[k]));
+              }
+            }
+            return s;
+          };
+          tr.locale = eff;
+          return tr;
+        }
+
+        function getTermEntry(termId, locale) {
+          const found = GLOSSARY_TERMS.find((g) => g.id === termId);
+          if (!found) return null;
+          const loc = found[locale] || found["en"] || found["zh-CN"];
+          return Object.assign({ id: found.id, icon: found.icon, cat: found.cat }, loc);
+        }
+
+        function getTermTooltip(termId, locale, fallback) {
+          if (!pluginSettings.showTermTooltips) return fallback;
+          const entry = getTermEntry(termId, locale);
+          if (!entry) return fallback;
+          return `${entry.icon} ${entry.term}\n${entry.summary}`;
+        }
 
         /* ── Shared overlay open/layout store ── */
         function loadUiPrefs() {
@@ -377,7 +1433,7 @@
                   theme,
                   width: 1120,
                   height: 660,
-                  alwaysOnTop: true,
+                  alwaysOnTop: pluginSettings.popoutAlwaysOnTop !== false,
                 }),
               });
               if (resp && resp.launched) {
@@ -2212,6 +3268,191 @@
   background: rgba(59,108,255,0.18);
 }
 
+/* ── Settings Center Modal & Toggle Controls ── */
+.dit-settings-modal {
+  position: relative;
+  width: min(860px, 95%);
+  height: min(640px, 86%);
+  background: var(--dsw-alias-bg-layer-2, #161a24);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.28));
+  border-radius: 13px;
+  box-shadow: 0 22px 56px rgba(0,0,0,0.52);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dit-settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dit-settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.18));
+  background: var(--dsw-alias-bg-layer-1, rgba(18,21,29,0.75));
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+}
+.dit-set-section {
+  background: var(--dsw-alias-bg-layer-1, rgba(18,21,30,0.68));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.16));
+  border-radius: 10px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.dit-set-sec-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--dsw-alias-label-primary, #f1f5f9);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dit-set-sec-desc {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+  line-height: 1.45;
+}
+.dit-lang-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.dit-lang-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.24));
+  background: var(--dsw-alias-bg-layer-2, rgba(30,36,52,0.55));
+  color: var(--dsw-alias-label-primary, #e2e8f0);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: all 0.12s ease;
+}
+.dit-lang-btn:hover {
+  border-color: #4d7cff;
+}
+.dit-lang-btn.active {
+  background: rgba(59,108,255,0.22);
+  border-color: #4d7cff;
+  color: var(--dit-accent-text, #93b4ff);
+}
+.dit-set-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dit-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(24,29,42,0.7));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.14));
+}
+.dit-set-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.dit-set-row-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #eef2ff);
+}
+.dit-set-row-desc {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+  line-height: 1.4;
+}
+.dit-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(148,163,184,0.3);
+  background: rgba(148,163,184,0.22);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.dit-switch::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f8fafc;
+  transform: translateX(2px);
+  transition: transform 0.16s ease;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+}
+.dit-switch.on {
+  background: #3b6cff;
+  border-color: #4f7cff;
+}
+.dit-switch.on::after {
+  transform: translateX(18px);
+}
+.dit-gloss-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.dit-gloss-card {
+  background: var(--dsw-alias-bg-layer-2, rgba(24,29,42,0.72));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(148,163,184,0.18));
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dit-gloss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dit-gloss-term {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--dsw-alias-label-primary, #f1f5f9);
+}
+.dit-gloss-sum {
+  font-size: 11.8px;
+  color: var(--dsw-alias-label-primary, #dbeafe);
+  line-height: 1.48;
+}
+.dit-gloss-detail {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, #94a3b8);
+  line-height: 1.48;
+}
+@media (max-width: 720px) {
+  .dit-set-grid, .dit-gloss-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 768px) {
   .dit-shell.mode-dock,
   .dit-shell.mode-wide,
@@ -2498,6 +3739,9 @@
         function SessionTreeWorkspace({ embedded, standalone, standaloneConfig, propSessionId, onDragStart, fullscreenTargetRef, slotProps }) {
           useInjectCss();
           const ov = useOverlayState();
+          const settings = usePluginSettings();
+          const t = useMemo(() => createTranslator(settings.language), [settings.language]);
+          const activeLocale = t.locale;
           const resolvedTheme = useResolvedTheme(slotProps && slotProps.useTheme);
           if (propSessionId) latestSlotSessionId = String(propSessionId);
           if (propSessionId && slotProps && slotProps.inputActions) {
@@ -2649,6 +3893,9 @@
           const [health, setHealth] = useState(() => clientMetaCache.health);
           const [errorLogs, setErrorLogs] = useState(() => clientMetaCache.errors || []);
           const [reportTab, setReportTab] = useState(null); // null | "overview" | "compactions" | "handoff" | "extraction" | "errors"
+          const [settingsTab, setSettingsTab] = useState(null); // null | "general" | "layout" | "automation" | "glossary"
+          const [glossarySearch, setGlossarySearch] = useState("");
+          const [glossaryCat, setGlossaryCat] = useState("all");
           const [tree, setTree] = useState(() => initialCachedTree);
           const [loading, setLoading] = useState(false);
           const [error, setError] = useState("");
@@ -2658,8 +3905,8 @@
           const [filter, setFilter] = useState(() => initialView?.filter || "all"); // all | main | side | pinned | open | compact
           const [search, setSearch] = useState("");
           const searchInputRef = useRef(null);
-          const [viewMode, setViewMode] = useState(() => initialView?.viewMode || "graph"); // graph | list
-          const [showPrunes, setShowPrunes] = useState(() => Boolean(clientMetaCache.health?.settings?.showPruneMarkers));
+          const [viewMode, setViewMode] = useState(() => initialView?.viewMode || pluginSettings.defaultViewMode || "graph"); // graph | list
+          const [showPrunes, setShowPrunes] = useState(() => Boolean(pluginSettings.showPruneMarkers || clientMetaCache.health?.settings?.showPruneMarkers));
 
           // v0.4.0 / v0.5.0: Pinned Intent Anchors, Lossless Verbatim Turn Peek, Handoff Pack, Inline Node Edit, JSON Import
           const [customPinDraft, setCustomPinDraft] = useState("");
@@ -2667,7 +3914,12 @@
           const [rawTurnLoading, setRawTurnLoading] = useState(false);
           const [rawTurnData, setRawTurnData] = useState(null);
           const rawTurnCacheRef = useRef(new Map());
-          const [handoffOpts, setHandoffOpts] = useState({ includeSide: false, includeFiles: true, compact: false, handshake: true });
+          const [handoffOpts, setHandoffOpts] = useState(() => ({
+            includeSide: false,
+            includeFiles: true,
+            compact: false,
+            handshake: pluginSettings.defaultHandoffHandshake !== false,
+          }));
           const [handoffDraft, setHandoffDraft] = useState("");
           const [handoffEdited, setHandoffEdited] = useState(false);
           const [editingNode, setEditingNode] = useState(null); // null | { turn, title, branchTopic, didWhat }
@@ -2733,24 +3985,26 @@
             });
           }, [viewSid, pan, zoom, selectedItem, filter, viewMode]);
 
-          // Follow current DSH session automatically unless user manually chose another session
+          // Follow current DSH session automatically unless disabled in settings or user manually pinned another session
           useEffect(() => {
             if (propSessionId) {
               setActiveSid(propSessionId);
-              if (!pinnedExternal) setViewSid(propSessionId);
+              if (!pinnedExternal && settings.autoFollowActiveSession !== false) setViewSid(propSessionId);
               return;
             }
             const sync = () => {
               const cur = getActiveSessionId();
               if (cur) {
                 setActiveSid(cur);
-                if (!pinnedExternal) setViewSid((prev) => (prev === cur ? prev : cur));
+                if (!pinnedExternal && settings.autoFollowActiveSession !== false) {
+                  setViewSid((prev) => (prev === cur ? prev : cur));
+                }
               }
             };
             sync();
             const iv = setInterval(sync, 900);
             return () => clearInterval(iv);
-          }, [propSessionId, pinnedExternal]);
+          }, [propSessionId, pinnedExternal, settings.autoFollowActiveSession]);
 
           // Load health (models + settings) & sessions list & error logs
           const refreshMeta = useCallback(async () => {
@@ -2762,14 +4016,18 @@
               ]);
               setHealth(hData);
               if (hData?.settings) {
-                setAutoAnalyze(Boolean(hData.settings.autoAnalyze));
-                setShowPrunes(Boolean(hData.settings.showPruneMarkers));
-                if (hData.settings.provider && hData.settings.model) {
-                  setSelectedModelKey(hData.settings.provider + "::" + hData.settings.model);
+                const mergedSt = setPluginSettings(hData.settings);
+                setAutoAnalyze(Boolean(mergedSt.autoAnalyzeOnTurnEnd ?? mergedSt.autoAnalyze));
+                setShowPrunes(Boolean(mergedSt.showPruneMarkers));
+                if (typeof mergedSt.showFloatingPill === "boolean" && overlayState.hidePill === mergedSt.showFloatingPill) {
+                  setOverlay({ hidePill: !mergedSt.showFloatingPill });
+                }
+                if (mergedSt.provider && mergedSt.model) {
+                  setSelectedModelKey(mergedSt.provider + "::" + mergedSt.model);
                 } else {
                   setSelectedModelKey("");
                 }
-                setReasoningEffort(String(hData.settings.reasoningEffort || ""));
+                setReasoningEffort(String(mergedSt.reasoningEffort || ""));
               }
               const apiList = Array.isArray(sData?.sessions) ? sData.sessions : [];
               const merged = mergeSessionLists(apiList, getActiveSessionId());
@@ -2909,11 +4167,18 @@
             setOverlay({ direction: nextDir });
           }, [treeDirection]);
 
-          // Compute graph layout
+          // Compute graph layout (honors visibility settings for compaction nodes, prune markers, and side-branch lanes)
           const layout = useMemo(() => {
             if (!tree) return { items: [], edges: [], width: 640, height: 260, laneCount: 1, direction: treeDirection };
-            return computeWorkflowLayout(tree.nodes || [], tree.compactions || [], showPrunes, treeDirection);
-          }, [tree, showPrunes, treeDirection]);
+            const rawNodes = Array.isArray(tree.nodes) ? tree.nodes : [];
+            const visibleNodes = settings.showSideBranches === false
+              ? rawNodes.filter((n) => n.branch === "main")
+              : rawNodes;
+            const visibleComps = settings.showCompactionNodes === false
+              ? []
+              : (Array.isArray(tree.compactions) ? tree.compactions : []);
+            return computeWorkflowLayout(visibleNodes, visibleComps, showPrunes, treeDirection);
+          }, [tree, showPrunes, treeDirection, settings.showSideBranches, settings.showCompactionNodes]);
 
           // Match predicate for search & filter
           const queryLower = search.trim().toLowerCase();
@@ -3097,20 +4362,64 @@
           }, [viewSid]);
 
           const saveSettings = useCallback(async (patch) => {
+            const p = patch && typeof patch === "object" ? patch : {};
+            // Optimistic local UI update so language, visibility & layout toggles feel instant (0ms)
+            if (p.reset === true) {
+              const def = setPluginSettings(CLIENT_DEFAULT_SETTINGS);
+              setAutoAnalyze(false);
+              setShowPrunes(false);
+              setSelectedModelKey("");
+              setReasoningEffort("");
+              setViewMode(def.defaultViewMode);
+              setHandoffOpts((prev) => Object.assign({}, prev, { handshake: def.defaultHandoffHandshake }));
+              setOverlay({
+                hidePill: !def.showFloatingPill,
+                opacity: def.defaultOpacity,
+                mode: def.defaultOverlayMode,
+                direction: isNarrowViewport ? "vertical" : "horizontal",
+              });
+            } else {
+              const localPatch = Object.assign({}, p);
+              if (typeof localPatch.autoAnalyze === "boolean" && typeof localPatch.autoAnalyzeOnTurnEnd !== "boolean") {
+                localPatch.autoAnalyzeOnTurnEnd = localPatch.autoAnalyze;
+                if (localPatch.autoAnalyze === true && typeof localPatch.autoAuditOnCompaction !== "boolean") {
+                  localPatch.autoAuditOnCompaction = true;
+                }
+              } else if (typeof localPatch.autoAnalyzeOnTurnEnd === "boolean") {
+                localPatch.autoAnalyze = localPatch.autoAnalyzeOnTurnEnd;
+              }
+              const nextSt = setPluginSettings(localPatch);
+              if (typeof nextSt.autoAnalyzeOnTurnEnd === "boolean") setAutoAnalyze(nextSt.autoAnalyzeOnTurnEnd);
+              if (typeof nextSt.showPruneMarkers === "boolean") setShowPrunes(nextSt.showPruneMarkers);
+              if (typeof p.showFloatingPill === "boolean") setOverlay({ hidePill: !p.showFloatingPill });
+              if (typeof p.defaultOpacity === "number") setOverlay({ opacity: p.defaultOpacity });
+              if (typeof p.defaultOverlayMode === "string") setOverlay({ mode: p.defaultOverlayMode });
+              if (typeof p.defaultViewMode === "string") setViewMode(p.defaultViewMode);
+              if (typeof p.defaultHandoffHandshake === "boolean") {
+                setHandoffOpts((prev) => Object.assign({}, prev, { handshake: p.defaultHandoffHandshake }));
+              }
+              if (typeof p.defaultDirection === "string") {
+                const effDir = p.defaultDirection === "auto"
+                  ? (isNarrowViewport && nextSt.autoVerticalOnNarrow !== false ? "vertical" : "horizontal")
+                  : p.defaultDirection;
+                setOverlay({ direction: effDir });
+              }
+            }
             try {
               const resp = await apiJson("/settings", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(patch),
+                body: JSON.stringify(p),
               });
               if (resp?.settings) {
-                setAutoAnalyze(Boolean(resp.settings.autoAnalyze));
-                setShowPrunes(Boolean(resp.settings.showPruneMarkers));
+                const synced = setPluginSettings(resp.settings);
+                setAutoAnalyze(Boolean(synced.autoAnalyzeOnTurnEnd ?? synced.autoAnalyze));
+                setShowPrunes(Boolean(synced.showPruneMarkers));
                 if (clientMetaCache.health) {
-                  clientMetaCache.health = Object.assign({}, clientMetaCache.health, { settings: resp.settings });
+                  clientMetaCache.health = Object.assign({}, clientMetaCache.health, { settings: synced });
                 }
               }
-            } catch { /* ignore */ }
+            } catch { /* keep local settings */ }
           }, []);
 
           const saveNodeUpdate = useCallback(async (patch) => {
@@ -3268,6 +4577,11 @@
               const tag = String(e.target?.tagName || "").toLowerCase();
               const isEditable = tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable;
               if (e.key === "Escape") {
+                if (settingsTab) {
+                  e.stopPropagation();
+                  setSettingsTab(null);
+                  return;
+                }
                 if (reportTab) {
                   e.stopPropagation();
                   setReportTab(null);
@@ -3313,7 +4627,7 @@
             };
             window.addEventListener("keydown", onKeyDown);
             return () => window.removeEventListener("keydown", onKeyDown);
-          }, [reportTab, editingNode, selectedItem, activeFullscreen, isOverlayMode, tree, layout.items, itemMatches]);
+          }, [settingsTab, reportTab, editingNode, selectedItem, activeFullscreen, isOverlayMode, tree, layout.items, itemMatches]);
 
           // Toggle node multi-select
           const toggleCheck = (turn, e) => {
@@ -3479,9 +4793,9 @@
             onMouseDown: canDragShell ? onDragStart : undefined,
           },
             canDragShell ? h("span", { className: "dit-grip", title: "拖动移动窗口" }, "⋮⋮") : null,
-            h("span", { className: "dit-brand" },
+            h("span", { className: "dit-brand", title: getTermTooltip("intent_tree", activeLocale, t("brand")) },
               h("span", { className: "dit-pill-dot" + (analysisStatus.running ? " busy" : "") }),
-              "原意进程树"
+              t("brand")
             ),
             // Session switcher (shows exact DSH sidebar session titles; allows cross-session quoting)
             h("select", {
@@ -3502,9 +4816,9 @@
                 : sessions.map((s) => {
                     const label = (s.title || s.sessionId).slice(0, 28);
                     return h("option", { key: s.sessionId, value: s.sessionId },
-                      (s.sessionId === activeSid ? "● 当前 · " : "") +
+                      (s.sessionId === activeSid ? t("session.currentPrefix") : "") +
                       label +
-                      (s.cachedCompactions ? ` [${s.cachedCompactions}压]` : "")
+                      (s.cachedCompactions ? ` [${s.cachedCompactions}C]` : "")
                     );
                   })
             ),
@@ -3513,16 +4827,16 @@
                   type: "button",
                   className: "dit-btn warn",
                   onClick: () => { setPinnedExternal(false); setViewSid(activeSid); },
-                }, "回当前会话")
+                }, t("btn.backCurrent"))
               : null,
             h("span", { className: "dit-sep" }),
 
             // Sidecar model selector + native reasoning effort selector + analyze buttons
-            h("select", {
+            !settings.compactToolbar ? h("select", {
               className: "dit-select",
               style: { maxWidth: 165 },
               value: selectedModelKey,
-              title: "仅用于本插件后台提炼概括与审计压缩（完全独立于 DSH 主对话和系统子代理，不会影响正常使用）",
+              title: getTermTooltip("sidecar_model", activeLocale, "仅用于本插件后台提炼概括与审计压缩（完全独立于 DSH 主对话和系统子代理）"),
               onChange: (e) => {
                 const val = e.target.value;
                 setSelectedModelKey(val);
@@ -3534,20 +4848,20 @@
                 saveSettings({ provider: parts[0] || "", model: parts.slice(1).join("::") || "", reasoningEffort: keepEffort });
               },
             },
-              h("option", { value: "" }, "提炼模型：自动优选"),
+              h("option", { value: "" }, t("model.auto")),
               selectedModelKey && !models.some((m) => (m.provider + "::" + m.model) === selectedModelKey)
                 ? h("option", { key: "__saved__", value: selectedModelKey }, selectedModelKey.replace("::", " / "))
                 : null,
               models.map((m) => h("option", { key: m.provider + "::" + m.model, value: m.provider + "::" + m.model },
                 `${m.providerName} / ${m.modelName}`
               ))
-            ),
-            modelEfforts.length > 0
+            ) : null,
+            !settings.compactToolbar && modelEfforts.length > 0
               ? h("select", {
                   className: "dit-select",
                   style: { maxWidth: 122 },
                   value: reasoningEffort,
-                  title: "调节当前提炼模型的推理强度（仅对本插件旁路提炼生效，不影响主会话与系统子代理）",
+                  title: getTermTooltip("reasoning_effort", activeLocale, "调节当前提炼模型的推理强度（仅对本插件旁路提炼生效）"),
                   onChange: (e) => {
                     const ef = e.target.value;
                     setReasoningEffort(ef);
@@ -3556,61 +4870,62 @@
                 },
                   h("option", { value: "" },
                     selectedModelObj?.defaultReasoningEffort
-                      ? `推理：默认(${(modelEfforts.find((ef) => ef.id === selectedModelObj.defaultReasoningEffort)?.name) || selectedModelObj.defaultReasoningEffort})`
-                      : "推理：模型默认"
+                      ? t("effort.defaultNamed", { name: (modelEfforts.find((ef) => ef.id === selectedModelObj.defaultReasoningEffort)?.name) || selectedModelObj.defaultReasoningEffort })
+                      : t("effort.default")
                   ),
-                  modelEfforts.map((ef) => h("option", { key: ef.id, value: ef.id }, `推理：${ef.name}`))
+                  modelEfforts.map((ef) => h("option", { key: ef.id, value: ef.id }, t("effort.prefix", { name: ef.name })))
                 )
               : null,
             analysisStatus.running
               ? h("button", { type: "button", className: "dit-btn danger", onClick: stopAnalyze },
-                  `停止 (${analysisStatus.done}/${analysisStatus.total})`
+                  t("btn.stop", { done: analysisStatus.done, total: analysisStatus.total })
                 )
               : h(react.Fragment, null,
                   h("button", {
                     type: "button",
                     className: "dit-btn primary",
-                    title: "用左侧选定的独立旁路模型逐批提炼尚未总结的轮次与压缩点（增量不重复，不污染主会话）",
+                    title: getTermTooltip("sidecar_model", activeLocale, "用独立旁路模型逐批提炼尚未总结的轮次与压缩点"),
                     onClick: () => triggerAnalyze("missing"),
                   }, stats.llmTurns < stats.totalTurns
-                    ? `提炼摘要 (${stats.totalTurns - stats.llmTurns}待析)`
-                    : "增量提炼"
+                    ? t("btn.extract", { n: stats.totalTurns - stats.llmTurns })
+                    : t("btn.extractInc")
                   ),
                   stats.summaryCompactions > 0
                     ? h("button", {
                         type: "button",
                         className: "dit-btn warn",
-                        title: "用左侧提炼模型逐一比对压缩摘要与被覆盖轮次的原始需求，揪出被遗漏的原意",
+                        title: getTermTooltip("compaction_audit", activeLocale, "比对压缩摘要与原始需求，揪出遗漏原意"),
                         onClick: () => triggerAnalyze("compactions"),
-                      }, `审计压缩 (${stats.summaryCompactions})`)
+                      }, t("btn.audit", { n: stats.summaryCompactions }))
                     : null
                 ),
             h("button", {
               type: "button",
               className: "dit-btn" + (reportTab && reportTab !== "errors" && reportTab !== "handoff" ? " active" : ""),
-              title: "打开本会话的项目总览、上下文健康雷达、压缩保真度审查与提炼汇总报告",
-              onClick: () => setReportTab((prev) => (prev && prev !== "errors" && prev !== "handoff" ? null : "overview")),
-            }, "📊 报告"),
+              title: getTermTooltip("context_radar", activeLocale, "打开项目总览、上下文健康雷达、压缩审查与提炼报告"),
+              onClick: () => { setSettingsTab(null); setReportTab((prev) => (prev && prev !== "errors" && prev !== "handoff" ? null : "overview")); },
+            }, t("btn.report")),
             h("button", {
               type: "button",
               className: "dit-btn" + (reportTab === "handoff" ? " active" : ""),
-              title: "生成高密度跨会话交接包（主线目标 + 原意锚点 + 里程碑 + 未决项 + 遗漏原意），一键无缝续跑新会话",
-              onClick: () => setReportTab((prev) => (prev === "handoff" ? null : "handoff")),
-            }, "📦 交接"),
+              title: getTermTooltip("handoff_handshake", activeLocale, "生成跨会话交接包（主线目标 + 原意锚点 + 未决项）"),
+              onClick: () => { setSettingsTab(null); setReportTab((prev) => (prev === "handoff" ? null : "handoff")); },
+            }, t("btn.handoff")),
             errorLogs.length > 0
               ? h("button", {
                   type: "button",
                   className: "dit-btn danger",
                   title: "查看插件持久保存的报错记录与原始返回片段",
                   onClick: () => {
+                    setSettingsTab(null);
                     refreshErrors();
                     setReportTab((prev) => (prev === "errors" ? null : "errors"));
                   },
-                }, `⚠ 报错 (${errorLogs.length})`)
+                }, t("btn.errors", { n: errorLogs.length }))
               : null,
-            h("label", {
+            !settings.compactToolbar ? h("label", {
               style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", cursor: "pointer" },
-              title: "仅控制是否自动触发：开启后主会话每结束一轮或发生压缩时，后台自动用左侧提炼模型增量总结（不会改动主会话或系统子代理设置）",
+              title: t("settings.opt.autoAnalyzeOnTurnEnd.desc"),
             },
               h("input", {
                 type: "checkbox",
@@ -3621,69 +4936,73 @@
                   saveSettings({ autoAnalyze: v });
                 },
               }),
-              "自动提炼"
-            ),
+              t("btn.autoExtract")
+            ) : null,
             h("button", {
               type: "button",
               className: "dit-btn",
               title: "强制重新读取最新会话记录（不清空当前画布）",
               onClick: () => { loadTree(viewSid, Boolean(tree), true); refreshMeta(); },
-            }, loading ? "刷新中…" : "刷新"),
+            }, loading ? t("btn.refreshing") : t("btn.refresh")),
 
-            // Right side: view switch + direction + fullscreen + screen-wide popout + overlay sizing
+            // Right side: Settings + view switch + direction + fullscreen + screen-wide popout + overlay sizing
             h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "nowrap" } },
+              h("button", {
+                type: "button",
+                className: "dit-btn" + (settingsTab ? " active" : ""),
+                title: t("settings.title"),
+                onClick: () => { setReportTab(null); setSettingsTab((prev) => (prev ? null : "general")); },
+              }, t("btn.settings")),
               h("button", {
                 type: "button",
                 className: "dit-btn" + (viewMode === "graph" ? " active" : ""),
                 onClick: () => setViewMode("graph"),
-              }, "树状图"),
+              }, t("btn.graph")),
               viewMode === "graph"
                 ? h("button", {
                     type: "button",
                     className: "dit-btn" + (treeDirection === "vertical" ? " active" : ""),
-                    title: "切换进程树方向：横向（桌面宽屏推荐） / 竖向（手机、平板与窄屏推荐）",
+                    title: t("settings.lbl.direction"),
                     onClick: toggleTreeDirection,
-                  }, treeDirection === "vertical" ? "⇅ 竖向" : "⇄ 横向")
+                  }, treeDirection === "vertical" ? t("btn.vertical") : t("btn.horizontal"))
                 : null,
               h("button", {
                 type: "button",
                 className: "dit-btn" + (viewMode === "list" ? " active" : ""),
                 onClick: () => setViewMode("list"),
-              }, "清单"),
+              }, t("btn.list")),
               h("span", { className: "dit-sep" }),
               standalone && standaloneConfig?.topmostSupported
                 ? h("button", {
                     type: "button",
                     className: "dit-btn" + (topmost ? " active" : ""),
-                    title: "切换跨屏浮窗是否始终置顶在所有应用上方（Windows 原生置顶）",
+                    title: t("settings.opt.popoutAlwaysOnTop.desc"),
                     onClick: toggleTopmost,
-                  }, topmost ? "📌 已置顶" : "📌 置顶")
+                  }, topmost ? t("btn.topmostOn") : t("btn.topmostOff"))
                 : null,
-              !standalone
+              !standalone && !settings.compactToolbar
                 ? h("button", {
                     type: "button",
                     className: "dit-btn",
-                    title: SURFACE.isElectron
-                      ? "弹出无边框独立窗口，可在整个电脑屏幕/副屏自由浮动并一键引用回 DSH"
-                      : "弹出跨屏置顶浮窗（优先原生画中画，支持在整个电脑屏幕自由浮动）",
+                    title: getTermTooltip("popout_sse", activeLocale, t("btn.popout")),
                     onClick: () => openScreenPopout(viewSid),
-                  }, "↗ 跨屏浮窗")
+                  }, t("btn.popout"))
                 : null,
               h("button", {
                 type: "button",
                 className: "dit-btn" + (activeFullscreen ? " active" : ""),
-                title: "一键铺满整个显示器全屏查看（按 Esc 退出全屏）",
+                title: t("btn.fullscreen"),
                 onClick: toggleFullscreen,
-              }, activeFullscreen ? "✕ 退出全屏" : "⛶ 全屏"),
+              }, activeFullscreen ? t("btn.exitFullscreen") : t("btn.fullscreen")),
               !embedded && !standalone ? h(react.Fragment, null,
-                !activeFullscreen ? h(react.Fragment, null,
+                !activeFullscreen && !settings.compactToolbar ? h(react.Fragment, null,
                   h("span", { className: "dit-sep" }),
                   h("label", {
                     className: "dit-opacity-wrap",
-                    title: "调节悬浮窗透明度（30% ~ 100%）",
+                    title: t("settings.lbl.opacity"),
                     onMouseDown: (e) => e.stopPropagation(),
                   },
-                    h("span", null, `透明 ${Math.round((ov.opacity ?? 0.94) * 100)}%`),
+                    h("span", null, t("btn.opacity", { n: Math.round((ov.opacity ?? 0.94) * 100) })),
                     h("input", {
                       type: "range",
                       className: "dit-opacity-slider",
@@ -3698,65 +5017,61 @@
                     type: "button",
                     className: "dit-btn" + (ov.mode === "quarter" ? " active" : ""),
                     onClick: () => setOverlay({ mode: "quarter", dockHeightVh: 28 }),
-                  }, "1/4屏"),
+                  }, t("btn.quarter")),
                   h("button", {
                     type: "button",
                     className: "dit-btn" + (ov.mode === "half" ? " active" : ""),
                     onClick: () => setOverlay({ mode: "half", dockHeightVh: 48 }),
-                  }, "上半屏"),
+                  }, t("btn.half")),
                   h("button", {
                     type: "button",
                     className: "dit-btn" + (ov.mode === "float" ? " active" : ""),
                     onClick: () => setOverlay({ mode: "float" }),
-                  }, "悬浮窗"),
+                  }, t("btn.float")),
                   h("button", {
                     type: "button",
                     className: "dit-btn" + (ov.mode === "wide" ? " active" : ""),
                     onClick: () => setOverlay({ mode: "wide" }),
-                  }, "大画布"),
+                  }, t("btn.wide")),
                   h("button", {
                     type: "button",
                     className: "dit-btn" + (ov.hidePill ? " active" : ""),
-                    title: ov.hidePill
-                      ? "已隐藏收起后的屏幕悬浮胶囊（点击恢复显示；隐藏时随时可点输入框「🌳 树」唤出）"
-                      : "隐藏收起后的屏幕悬浮胶囊（输入框已有「🌳 树」入口，关闭浮标界面更清爽）",
+                    title: t("settings.opt.showFloatingPill.desc"),
                     onClick: () => {
                       const nextHide = !ov.hidePill;
-                      setOverlay({ hidePill: nextHide });
+                      saveSettings({ showFloatingPill: !nextHide });
                       showToast(
                         nextHide
-                          ? "已隐藏屏幕悬浮胶囊：收起后不再占用画面，随时点输入框「🌳 树」唤出"
-                          : "已恢复显示屏幕悬浮胶囊",
+                          ? t("settings.opt.showFloatingPill.desc")
+                          : t("settings.opt.showFloatingPill"),
                         "info",
-                        { durationMs: 4200 }
+                        { durationMs: 3600 }
                       );
                     },
-                  }, ov.hidePill ? "浮标: 隐" : "浮标: 显")
+                  }, ov.hidePill ? t("btn.pillHide") : t("btn.pillShow"))
                 ) : null,
                 h("button", {
                   type: "button",
                   className: "dit-btn",
-                  title: ov.hidePill
-                    ? `收起悬浮窗（已隐藏浮标，点输入框「🌳 树」或 ${SURFACE.shortcutLabel} 随时唤出）`
-                    : `收起为胶囊（${SURFACE.shortcutLabel}）`,
+                  title: t("btn.collapse") + ` (${SURFACE.shortcutLabel})`,
                   onClick: async () => {
                     if (activeFullscreen) await exitAllFullscreen();
                     setOverlay({ open: false, fullscreen: false });
                   },
-                }, "收起")
+                }, t("btn.collapse"))
               ) : null
             )
           );
 
           /* ── Render Subbar: Mainline Goal + Filters + Stats ── */
-          const subBar = h("div", { className: "dit-subbar" },
+          const subBar = settings.showSubbar === false ? null : h("div", { className: "dit-subbar" },
             editingGoal
               ? h("div", { style: { display: "inline-flex", alignItems: "center", gap: 5, flex: "1 1 260px" } },
                   h("input", {
                     className: "dit-input",
                     style: { flex: 1, minWidth: 180 },
                     value: goalDraft,
-                    placeholder: "输入本项目的核心主线目标（锁定后将严格按此区分主线/支线）",
+                    placeholder: t("sub.mainlinePlaceholder"),
                     onChange: (e) => setGoalDraft(e.target.value),
                     onKeyDown: (e) => {
                       if (e.key === "Enter") {
@@ -3774,69 +5089,73 @@
                       setEditingGoal(false);
                       saveNodeUpdate({ mainlineGoal: goalDraft, lockMainline: true });
                     },
-                  }, "锁定主线"),
-                  h("button", { type: "button", className: "dit-btn", onClick: () => setEditingGoal(false) }, "取消")
+                  }, t("settings.done")),
+                  h("button", { type: "button", className: "dit-btn", onClick: () => setEditingGoal(false) }, "✕")
                 )
               : h("div", {
                   className: "dit-goal-chip",
-                  title: "点击编辑并锁定本项目主线目标：\n" + (tree?.mainlineGoal || ""),
+                  title: getTermTooltip("mainline_side", activeLocale, (tree?.mainlineGoal || t("sub.mainlinePlaceholder"))),
                   onClick: () => { setGoalDraft(tree?.mainlineGoal || ""); setEditingGoal(true); },
                 },
-                  h("span", { style: { fontWeight: 700, color: "var(--dit-accent-text, #7c9bff)" } }, tree?.lockMainline ? "📌 主线:" : "🎯 主线:"),
-                  h("span", { style: { overflow: "hidden", textOverflow: "ellipsis" } }, tree?.mainlineGoal || "点击设定项目主线目标")
+                  h("span", { style: { fontWeight: 700, color: "var(--dit-accent-text, #7c9bff)" } }, (tree?.lockMainline ? "📌 " : "🎯 ") + t("sub.mainline")),
+                  h("span", { style: { overflow: "hidden", textOverflow: "ellipsis" } }, tree?.mainlineGoal || t("sub.mainlinePlaceholder"))
                 ),
 
-            tree?.sessionMode?.label
+            settings.showSessionModeBadge !== false && tree?.sessionMode?.label
               ? h("span", {
                   className: "dit-stat-pill",
-                  title: `当前 DSH 会话模式：${tree.sessionMode.label} (${tree.sessionMode.id})`,
+                  title: `DSH Mode: ${tree.sessionMode.label} (${tree.sessionMode.id})`,
                   style: { color: "#38bdf8", border: "1px solid rgba(56,189,248,0.28)" },
                 }, tree.sessionMode.label)
               : null,
-            h("span", { className: "dit-stat-pill" }, `共 ${stats.totalTurns || 0} 轮`),
-            h("span", { className: "dit-stat-pill", style: { color: "var(--dit-accent-text, #7c9bff)" } }, `主线 ${stats.mainTurns || 0}`),
-            h("span", { className: "dit-stat-pill", style: { color: "#a78bfa" } }, `支线 ${stats.sideTurns || 0}`),
+            h("span", { className: "dit-stat-pill" }, t("sub.turns", { n: stats.totalTurns || 0 })),
+            h("span", { className: "dit-stat-pill", style: { color: "var(--dit-accent-text, #7c9bff)" } }, t("sub.main", { n: stats.mainTurns || 0 })),
+            settings.showSideBranches !== false
+              ? h("span", { className: "dit-stat-pill", style: { color: "#a78bfa" } }, t("sub.side", { n: stats.sideTurns || 0 }))
+              : null,
             // Official dsh-timeline-inspired segmented status progress bar + elapsed duration
-            (() => {
+            settings.showSegmentedProgress !== false ? (() => {
               const sc = tree?.contextHealth?.statusCounts;
               const tot = Number(stats.totalTurns || 0);
               if (!sc || tot <= 0) return null;
               const segs = [
-                { k: "done", n: sc.done || 0, c: "#10b981", lbl: "已完成" },
-                { k: "partial", n: sc.partial || 0, c: "#3b82f6", lbl: "推进中" },
-                { k: "exploring", n: sc.exploring || 0, c: "#8b5cf6", lbl: "支线探索" },
-                { k: "aborted", n: sc.aborted || 0, c: "#f59e0b", lbl: "已中断" },
-                { k: "blocked", n: sc.blocked || 0, c: "#ef4444", lbl: "阻塞/报错" },
+                { k: "done", n: sc.done || 0, c: "#10b981", lbl: "Done" },
+                { k: "partial", n: sc.partial || 0, c: "#3b82f6", lbl: "In Progress" },
+                { k: "exploring", n: sc.exploring || 0, c: "#8b5cf6", lbl: "Side" },
+                { k: "aborted", n: sc.aborted || 0, c: "#f59e0b", lbl: "Aborted" },
+                { k: "blocked", n: sc.blocked || 0, c: "#ef4444", lbl: "Blocked" },
               ].filter((s) => s.n > 0);
               const tip = segs.map((s) => `${s.lbl} ${s.n} (${Math.round((s.n / tot) * 100)}%)`).join(" · ");
               const dur = formatDurationMs(tree?.contextHealth?.elapsedMs);
               return h(react.Fragment, null,
-                h("div", { className: "dit-seg-bar", title: "分段进度条：" + tip },
+                h("div", { className: "dit-seg-bar", title: tip },
                   segs.map((s) => h("span", { key: s.k, className: "dit-seg", style: { width: (s.n / tot) * 100 + "%", background: s.c } }))
                 ),
-                dur ? h("span", { className: "dit-stat-pill", title: "会话首轮至末轮累计耗时" }, `⏱ ${dur}`) : null
+                dur ? h("span", { className: "dit-stat-pill", title: tip }, `⏱ ${dur}`) : null
               );
-            })(),
-            h("span", { className: "dit-stat-pill", style: { color: stats.summaryCompactions ? "#fbbf24" : undefined } },
-              `压缩 ${stats.summaryCompactions || 0}`
-            ),
+            })() : null,
+            h("span", {
+              className: "dit-stat-pill",
+              style: { color: stats.summaryCompactions ? "#fbbf24" : undefined },
+              title: getTermTooltip("compaction_audit", activeLocale, ""),
+            }, t("sub.compact", { n: stats.summaryCompactions || 0 })),
             (tree?.pins?.length || 0) > 0
               ? h("span", {
                   className: "dit-stat-pill",
                   style: { color: "#f59e0b", cursor: "pointer", border: "1px solid rgba(245,158,11,0.35)" },
-                  title: "点击只看已钉选的原意锚点",
+                  title: getTermTooltip("intent_anchor", activeLocale, t("sub.pins", { n: tree.pins.length })),
                   onClick: () => setFilter((f) => (f === "pinned" ? "all" : "pinned")),
-                }, `📌 锚点 ${tree.pins.length}`)
+                }, t("sub.pins", { n: tree.pins.length }))
               : null,
             (tree?.contextHealth?.truncatedTurnsCount || 0) > 0
               ? h("span", {
                   className: "dit-stat-pill",
                   style: { color: "#fb923c" },
-                  title: "会话中存在输出触达 Token 上限（或 DSH 自动下调输出上限）的轮次",
-                }, `上限截断 ${tree.contextHealth.truncatedTurnsCount}`)
+                  title: getTermTooltip("lowered_cap", activeLocale, t("sub.truncated", { n: tree.contextHealth.truncatedTurnsCount })),
+                }, t("sub.truncated", { n: tree.contextHealth.truncatedTurnsCount }))
               : null,
             stats.openIssuesCount > 0
-              ? h("span", { className: "dit-stat-pill", style: { color: "#f87171" } }, `待解 ${stats.openIssuesCount}`)
+              ? h("span", { className: "dit-stat-pill", style: { color: "#f87171" } }, t("sub.openIssues", { n: stats.openIssuesCount }))
               : null,
 
             analysisStatus.running
@@ -3847,12 +5166,12 @@
 
             h("div", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 4 } },
               [
-                ["all", "全部"],
-                ["main", "主线"],
-                ["side", "支线"],
-                ["pinned", "📌 锚点"],
-                ["open", "待解决"],
-                ["compact", "压缩点"],
+                ["all", t("filter.all")],
+                ["main", t("filter.main")],
+                ["side", t("filter.side")],
+                ["pinned", t("filter.pinned")],
+                ["open", t("filter.open")],
+                ["compact", t("filter.compact")],
               ].map(([k, lbl]) => h("button", {
                 key: k,
                 type: "button",
@@ -3864,9 +5183,16 @@
                 className: "dit-input",
                 style: { width: 120 },
                 value: search,
-                placeholder: "搜索(/ 聚焦)…",
+                placeholder: t("search.placeholder"),
                 onChange: (e) => setSearch(e.target.value),
-              })
+              }),
+              h("button", {
+                type: "button",
+                className: "dit-btn",
+                style: { padding: "2px 7px", fontWeight: 700 },
+                title: t("settings.tab.glossary"),
+                onClick: () => { setReportTab(null); setSettingsTab("glossary"); },
+              }, t("btn.glossaryQuick"))
             )
           );
 
@@ -3909,7 +5235,7 @@
                               background: laneIdx === 0 ? "rgba(77,107,254,0.035)" : "transparent",
                             },
                           },
-                            h("span", { className: "dit-lane-tag" }, laneIdx === 0 ? "MAINLINE · 项目主线" : `SIDE #${laneIdx} · 支线列`)
+                            h("span", { className: "dit-lane-tag" }, laneIdx === 0 ? t("lane.main") : t("lane.side", { n: laneIdx }))
                           )
                         : h("div", {
                             key: "lane-h-" + laneIdx,
@@ -3961,7 +5287,7 @@
                         },
                           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 } },
                             h("span", { style: { fontWeight: 700, fontSize: 11.5, color: "var(--dit-warn-text, #fbbf24)" } },
-                              c.kind === "summary" ? `⚡ 压缩 #${c.summaryIndex || c.index}` : "✂ 工具裁剪"
+                              c.kind === "summary" ? t("compact.title", { n: c.summaryIndex || c.index }) : t("compact.prune")
                             ),
                             c.audit
                               ? h("span", {
@@ -3970,7 +5296,7 @@
                                     background: c.audit.fidelityScore >= 80 ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.22)",
                                     color: c.audit.fidelityScore >= 80 ? "#34d399" : "#fca5a5",
                                   },
-                                }, `保真 ${c.audit.fidelityScore}%`)
+                                }, t("compact.fidelity", { n: c.audit.fidelityScore }))
                               : null
                           ),
                           h("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-primary,#fde68a)" } },
@@ -3978,11 +5304,11 @@
                           ),
                           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5 } },
                             (c.missingPins && c.missingPins.length > 0)
-                              ? h("span", { style: { color: "#f87171", fontWeight: 700 } }, `📌 ${c.missingPins.length} 锚点疑漏`)
+                              ? h("span", { style: { color: "#f87171", fontWeight: 700 } }, t("compact.missingPins", { n: c.missingPins.length }))
                               : lostCount > 0
-                                ? h("span", { style: { color: "var(--dit-danger-text, #fca5a5)", fontWeight: 600 } }, `⚠ ${lostCount} 项疑似遗漏`)
-                                : h("span", { style: { color: "var(--dsw-alias-label-secondary,#cbd5e1)" } }, "点开看摘要原文"),
-                            h("span", { style: { opacity: 0.7 } }, c.manual ? "手动" : "自动")
+                                ? h("span", { style: { color: "var(--dit-danger-text, #fca5a5)", fontWeight: 600 } }, t("compact.lost", { n: lostCount }))
+                                : h("span", { style: { color: "var(--dsw-alias-label-secondary,#cbd5e1)" } }, t("compact.openHint")),
+                            h("span", { style: { opacity: 0.7 } }, c.manual ? t("compact.manual") : t("compact.auto"))
                           )
                         );
                       }
@@ -3994,10 +5320,10 @@
                       const openCount = Array.isArray(n.openIssues) ? n.openIssues.length : 0;
                       const turnTok = Number(n.tokenUsage?.inputTokens || 0) + Number(n.tokenUsage?.outputTokens || 0);
                       const footHint = openCount > 0
-                        ? `⚠ ${openCount} 待解`
+                        ? t("card.openCount", { n: openCount })
                         : turnTok > 0
-                          ? `${n.source === "llm" ? "✦ " : ""}${formatTokens(turnTok)}${n.toolsCount > 0 ? ` · ${n.toolsCount}工具` : ""}`
-                          : (n.source === "llm" ? "子代理已析" : "快速预解析");
+                          ? `${n.source === "llm" ? "✦ " : ""}${formatTokens(turnTok)}${n.toolsCount > 0 ? t("card.tools", { n: n.toolsCount }) : ""}`
+                          : (n.source === "llm" ? t("card.llmDone") : t("card.fastParse"));
 
                       return h("div", {
                         key: it.id,
@@ -4019,11 +5345,11 @@
                             style: n.branch === "main"
                               ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8aa5ff)" }
                               : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" },
-                          }, n.branch === "main" ? `主线 ${n.relevance}%` : `支线·${(n.branchTopic || "").slice(0, 6)}`),
+                          }, n.branch === "main" ? t("card.main", { n: n.relevance }) : t("card.side", { topic: (n.branchTopic || "").slice(0, 6) })),
                           h("button", {
                             type: "button",
                             className: "dit-pin-btn" + (n.pinned ? " on" : ""),
-                            title: n.pinned ? "已钉选为原意锚点（点击取消）" : "钉选为原意锚点（压缩审计重点守护）",
+                            title: getTermTooltip("intent_anchor", activeLocale, n.pinned ? "已钉选为原意锚点（点击取消）" : "钉选为原意锚点"),
                             onClick: (e) => toggleTurnPin(n.turn, Boolean(n.pinned), e),
                           }, "📌"),
                           h("span", {
@@ -4035,24 +5361,28 @@
                         h("div", { className: "dit-node-brief" },
                           (n.source === "llm" ? "✦ " : "") + (n.didWhat || n.userTask)
                         ),
-                        h("div", { className: "dit-node-foot" },
-                          h("span", { style: { fontSize: 10.5, color: openCount > 0 ? "#fbbf24" : "var(--dsw-alias-label-secondary,#8d97ab)" } },
-                            footHint
-                          ),
-                          h("button", {
-                            type: "button",
-                            className: "dit-mini-quote",
-                            title: "提取本节点概括并直接引用到当前会话输入框",
-                            onClick: (e) => {
-                              e.stopPropagation();
-                              releaseToCurrentSession(
-                                formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""),
-                                `T${n.turn} ${n.title}`,
-                                "quote"
-                              );
-                            },
-                          }, "引用释放")
-                        )
+                        (settings.showNodeMeta !== false || settings.showCardQuickRecall !== false) ? h("div", { className: "dit-node-foot" },
+                          settings.showNodeMeta !== false
+                            ? h("span", { style: { fontSize: 10.5, color: openCount > 0 ? "#fbbf24" : "var(--dsw-alias-label-secondary,#8d97ab)" } },
+                                footHint
+                              )
+                            : h("span"),
+                          settings.showCardQuickRecall !== false
+                            ? h("button", {
+                                type: "button",
+                                className: "dit-mini-quote",
+                                title: getTermTooltip("quote_recall", activeLocale, t("btn.quote")),
+                                onClick: (e) => {
+                                  e.stopPropagation();
+                                  releaseToCurrentSession(
+                                    formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""),
+                                    `T${n.turn} ${n.title}`,
+                                    "quote"
+                                  );
+                                },
+                              }, t("btn.quote"))
+                            : null
+                        ) : null
                       );
                     })
                   ),
@@ -4083,8 +5413,8 @@
                   viewStateRef.current = { x: startPan.x, y: startPan.y, zoom: viewStateRef.current.zoom };
                   setPan(startPan);
                 },
-              }, "起点"),
-              h("button", { type: "button", className: "dit-btn", onClick: focusLatest }, "最新轮")
+              }, t("btn.origin")),
+              h("button", { type: "button", className: "dit-btn", onClick: focusLatest }, t("btn.latest"))
             )
           );
 
@@ -4134,13 +5464,13 @@
                   style: Object.assign({ flexShrink: 0 }, n.branch === "main"
                     ? { background: "rgba(77,107,254,0.16)", color: "var(--dit-accent-text, #8aa5ff)" }
                     : { background: "rgba(139,92,246,0.18)", color: "var(--dit-side-text, #c4b5fd)" }),
-                }, n.branch === "main" ? "主线" : "支线"),
+                }, n.branch === "main" ? t("filter.main") : t("filter.side")),
                 h("div", { style: { flex: "1 1 0", minWidth: 0, overflow: "hidden" } },
                   h("div", { style: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.title),
                   h("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-secondary,#9aa4b8)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, n.didWhat)
                 ),
                 h("span", { className: "dit-badge", style: { flexShrink: 0, background: stMeta.bg, color: stMeta.color } }, `${stMeta.label} ${n.completion}%`),
-                h("button", {
+                settings.showCardQuickRecall !== false ? h("button", {
                   type: "button",
                   className: "dit-mini-quote",
                   style: { flexShrink: 0 },
@@ -4148,7 +5478,7 @@
                     e.stopPropagation();
                     releaseToCurrentSession(formatNodeRecall(n, viewSid !== activeSid ? tree?.title : ""), `T${n.turn} ${n.title}`, "quote");
                   },
-                }, "引用释放")
+                }, t("btn.quote")) : null
               );
             })
           );
@@ -5219,6 +6549,337 @@
             );
           }
 
+          /* ── Render Unified 4-Tab Settings Center Modal (Language / Layout / Automation / Glossary) ── */
+          let settingsModal = null;
+          if (settingsTab) {
+            const renderToggleRow = (key, titleKey, descKey) => {
+              const isOn = settings[key] !== false && Boolean(settings[key]);
+              return h("div", { key, className: "dit-set-row" },
+                h("div", { className: "dit-set-row-text" },
+                  h("span", { className: "dit-set-row-title" }, t(titleKey)),
+                  h("span", { className: "dit-set-row-desc" }, t(descKey))
+                ),
+                h("button", {
+                  type: "button",
+                  role: "switch",
+                  "aria-checked": isOn,
+                  className: "dit-switch" + (isOn ? " on" : ""),
+                  onClick: () => saveSettings({ [key]: !isOn }),
+                })
+              );
+            };
+
+            let setBody = null;
+            if (settingsTab === "general") {
+              const resolvedLangObj = SUPPORTED_LANGS.find((l) => l.id === activeLocale);
+              setBody = h(react.Fragment, null,
+                // 1. Language Switcher
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" },
+                    h("span", null, "🌐 " + t("settings.sec.language")),
+                    settings.language === "auto"
+                      ? h("span", { className: "dit-badge", style: { background: "rgba(59,108,255,0.18)", color: "var(--dit-accent-text, #93b4ff)" } },
+                          t("settings.lang.resolved", { lang: resolvedLangObj ? resolvedLangObj.native : activeLocale })
+                        )
+                      : null
+                  ),
+                  h("div", { className: "dit-set-sec-desc" }, t("settings.sec.languageDesc")),
+                  h("div", { className: "dit-lang-grid" },
+                    SUPPORTED_LANGS.map((lang) => h("button", {
+                      key: lang.id,
+                      type: "button",
+                      className: "dit-lang-btn" + (settings.language === lang.id ? " active" : ""),
+                      onClick: () => saveSettings({ language: lang.id }),
+                    }, lang.native))
+                  )
+                ),
+
+                // 2. Sidecar Model & Batching
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "🎛️ " + t("settings.sec.model")),
+                  h("div", { className: "dit-set-sec-desc" }, t("settings.sec.modelDesc")),
+                  h("div", { className: "dit-set-grid" },
+                    h("div", { className: "dit-set-row" },
+                      h("div", { className: "dit-set-row-text" },
+                        h("span", { className: "dit-set-row-title" }, t("settings.lbl.model"))
+                      ),
+                      h("select", {
+                        className: "dit-select",
+                        style: { maxWidth: 210 },
+                        value: selectedModelKey,
+                        onChange: (e) => {
+                          const val = e.target.value;
+                          setSelectedModelKey(val);
+                          const parts = val.split("::");
+                          const nextObj = models.find((m) => (m.provider + "::" + m.model) === val) || null;
+                          const nextEfforts = Array.isArray(nextObj?.reasoningEfforts) ? nextObj.reasoningEfforts : [];
+                          const keepEffort = reasoningEffort && nextEfforts.some((ef) => ef.id === reasoningEffort) ? reasoningEffort : "";
+                          setReasoningEffort(keepEffort);
+                          saveSettings({ provider: parts[0] || "", model: parts.slice(1).join("::") || "", reasoningEffort: keepEffort });
+                        },
+                      },
+                        h("option", { value: "" }, t("model.auto")),
+                        models.map((m) => h("option", { key: m.provider + "::" + m.model, value: m.provider + "::" + m.model }, `${m.providerName} / ${m.modelName}`))
+                      )
+                    ),
+                    h("div", { className: "dit-set-row" },
+                      h("div", { className: "dit-set-row-text" },
+                        h("span", { className: "dit-set-row-title" }, t("settings.lbl.effort"))
+                      ),
+                      h("select", {
+                        className: "dit-select",
+                        style: { maxWidth: 180 },
+                        value: reasoningEffort,
+                        disabled: modelEfforts.length === 0,
+                        onChange: (e) => {
+                          const ef = e.target.value;
+                          setReasoningEffort(ef);
+                          saveSettings({ reasoningEffort: ef });
+                        },
+                      },
+                        h("option", { value: "" }, t("effort.default")),
+                        modelEfforts.map((ef) => h("option", { key: ef.id, value: ef.id }, ef.name))
+                      )
+                    ),
+                    h("div", { className: "dit-set-row" },
+                      h("div", { className: "dit-set-row-text" },
+                        h("span", { className: "dit-set-row-title" }, t("settings.lbl.batch")),
+                        h("span", { className: "dit-set-row-desc" }, t("settings.lbl.batchHint", { n: settings.batchSize || 6 }))
+                      ),
+                      h("select", {
+                        className: "dit-select",
+                        value: String(settings.batchSize || 6),
+                        onChange: (e) => saveSettings({ batchSize: Number(e.target.value) }),
+                      },
+                        [2, 4, 6, 8, 12].map((n) => h("option", { key: n, value: String(n) }, String(n)))
+                      )
+                    )
+                  )
+                ),
+
+                // 3. Default Layout & Appearance
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "📐 " + t("settings.sec.defaults")),
+                  h("div", { className: "dit-set-grid" },
+                    h("div", { className: "dit-set-row" },
+                      h("span", { className: "dit-set-row-title" }, t("settings.lbl.viewMode")),
+                      h("select", {
+                        className: "dit-select",
+                        value: settings.defaultViewMode || "graph",
+                        onChange: (e) => saveSettings({ defaultViewMode: e.target.value }),
+                      },
+                        h("option", { value: "graph" }, t("btn.graph")),
+                        h("option", { value: "list" }, t("btn.list"))
+                      )
+                    ),
+                    h("div", { className: "dit-set-row" },
+                      h("span", { className: "dit-set-row-title" }, t("settings.lbl.direction")),
+                      h("select", {
+                        className: "dit-select",
+                        style: { maxWidth: 200 },
+                        value: settings.defaultDirection || "auto",
+                        onChange: (e) => saveSettings({ defaultDirection: e.target.value }),
+                      },
+                        h("option", { value: "auto" }, t("settings.dir.auto")),
+                        h("option", { value: "horizontal" }, t("settings.dir.horizontal")),
+                        h("option", { value: "vertical" }, t("settings.dir.vertical"))
+                      )
+                    ),
+                    h("div", { className: "dit-set-row" },
+                      h("span", { className: "dit-set-row-title" }, t("settings.lbl.overlayMode")),
+                      h("select", {
+                        className: "dit-select",
+                        value: settings.defaultOverlayMode || "float",
+                        onChange: (e) => saveSettings({ defaultOverlayMode: e.target.value }),
+                      },
+                        h("option", { value: "quarter" }, t("btn.quarter")),
+                        h("option", { value: "half" }, t("btn.half")),
+                        h("option", { value: "float" }, t("btn.float")),
+                        h("option", { value: "wide" }, t("btn.wide"))
+                      )
+                    ),
+                    h("div", { className: "dit-set-row" },
+                      h("span", { className: "dit-set-row-title" },
+                        `${t("settings.lbl.opacity")} (${Math.round((settings.defaultOpacity ?? 0.94) * 100)}%)`
+                      ),
+                      h("input", {
+                        type: "range",
+                        className: "dit-opacity-slider",
+                        style: { width: 110 },
+                        min: 30,
+                        max: 100,
+                        step: 2,
+                        value: Math.round((settings.defaultOpacity ?? 0.94) * 100),
+                        onChange: (e) => saveSettings({ defaultOpacity: Number(e.target.value) / 100 }),
+                      })
+                    )
+                  )
+                )
+              );
+            } else if (settingsTab === "layout") {
+              setBody = h(react.Fragment, null,
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "🧭 " + t("settings.sec.visEntry")),
+                  h("div", { className: "dit-set-grid" },
+                    renderToggleRow("showFloatingPill", "settings.opt.showFloatingPill", "settings.opt.showFloatingPill.desc"),
+                    renderToggleRow("showInputTrigger", "settings.opt.showInputTrigger", "settings.opt.showInputTrigger.desc"),
+                    renderToggleRow("compactToolbar", "settings.opt.compactToolbar", "settings.opt.compactToolbar.desc"),
+                    renderToggleRow("showSubbar", "settings.opt.showSubbar", "settings.opt.showSubbar.desc")
+                  )
+                ),
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "🎨 " + t("settings.sec.visCanvas")),
+                  h("div", { className: "dit-set-grid" },
+                    renderToggleRow("showSegmentedProgress", "settings.opt.showSegmentedProgress", "settings.opt.showSegmentedProgress.desc"),
+                    renderToggleRow("showSessionModeBadge", "settings.opt.showSessionModeBadge", "settings.opt.showSessionModeBadge.desc"),
+                    renderToggleRow("showCompactionNodes", "settings.opt.showCompactionNodes", "settings.opt.showCompactionNodes.desc"),
+                    renderToggleRow("showPruneMarkers", "settings.opt.showPruneMarkers", "settings.opt.showPruneMarkers.desc"),
+                    renderToggleRow("showSideBranches", "settings.opt.showSideBranches", "settings.opt.showSideBranches.desc"),
+                    renderToggleRow("showCardQuickRecall", "settings.opt.showCardQuickRecall", "settings.opt.showCardQuickRecall.desc"),
+                    renderToggleRow("showNodeMeta", "settings.opt.showNodeMeta", "settings.opt.showNodeMeta.desc"),
+                    renderToggleRow("showTermTooltips", "settings.opt.showTermTooltips", "settings.opt.showTermTooltips.desc")
+                  )
+                )
+              );
+            } else if (settingsTab === "automation") {
+              setBody = h(react.Fragment, null,
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "🤖 " + t("settings.sec.autoLlm")),
+                  h("div", { className: "dit-set-grid" },
+                    renderToggleRow("autoAnalyzeOnTurnEnd", "settings.opt.autoAnalyzeOnTurnEnd", "settings.opt.autoAnalyzeOnTurnEnd.desc"),
+                    renderToggleRow("autoAuditOnCompaction", "settings.opt.autoAuditOnCompaction", "settings.opt.autoAuditOnCompaction.desc"),
+                    h("div", { className: "dit-set-row" },
+                      h("div", { className: "dit-set-row-text" },
+                        h("span", { className: "dit-set-row-title" }, t("settings.lbl.debounce"))
+                      ),
+                      h("select", {
+                        className: "dit-select",
+                        value: String(settings.autoAnalyzeDebounceMs || 1800),
+                        onChange: (e) => saveSettings({ autoAnalyzeDebounceMs: Number(e.target.value) }),
+                      },
+                        [
+                          [1000, "1.0s"],
+                          [1800, "1.8s"],
+                          [3500, "3.5s"],
+                          [5000, "5.0s"],
+                        ].map(([ms, lbl]) => h("option", { key: ms, value: String(ms) }, lbl))
+                      )
+                    )
+                  )
+                ),
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "⚡ " + t("settings.sec.autoUx")),
+                  h("div", { className: "dit-set-grid" },
+                    renderToggleRow("autoFollowActiveSession", "settings.opt.autoFollowActiveSession", "settings.opt.autoFollowActiveSession.desc"),
+                    renderToggleRow("popoutAlwaysOnTop", "settings.opt.popoutAlwaysOnTop", "settings.opt.popoutAlwaysOnTop.desc"),
+                    renderToggleRow("defaultHandoffHandshake", "settings.opt.defaultHandoffHandshake", "settings.opt.defaultHandoffHandshake.desc"),
+                    renderToggleRow("autoVerticalOnNarrow", "settings.opt.autoVerticalOnNarrow", "settings.opt.autoVerticalOnNarrow.desc")
+                  )
+                )
+              );
+            } else if (settingsTab === "glossary") {
+              const gq = glossarySearch.trim().toLowerCase();
+              const filteredTerms = GLOSSARY_TERMS
+                .map((g) => getTermEntry(g.id, activeLocale))
+                .filter((item) => {
+                  if (!item) return false;
+                  if (glossaryCat !== "all" && item.cat !== glossaryCat) return false;
+                  if (!gq) return true;
+                  return `${item.term} ${item.summary} ${item.detail} ${item.id}`.toLowerCase().includes(gq);
+                });
+              const catLabels = {
+                core: t("glossary.cat.core"),
+                guard: t("glossary.cat.guard"),
+                model: t("glossary.cat.model"),
+                handoff: t("glossary.cat.handoff"),
+                ui: t("glossary.cat.ui"),
+              };
+              setBody = h(react.Fragment, null,
+                h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 } },
+                  h("input", {
+                    className: "dit-input",
+                    style: { flex: "1 1 220px" },
+                    value: glossarySearch,
+                    placeholder: t("glossary.searchPlaceholder"),
+                    onChange: (e) => setGlossarySearch(e.target.value),
+                  }),
+                  [
+                    ["all", t("glossary.all")],
+                    ["core", t("glossary.cat.core")],
+                    ["guard", t("glossary.cat.guard")],
+                    ["model", t("glossary.cat.model")],
+                    ["handoff", t("glossary.cat.handoff")],
+                    ["ui", t("glossary.cat.ui")],
+                  ].map(([cid, clbl]) => h("button", {
+                    key: cid,
+                    type: "button",
+                    className: "dit-btn" + (glossaryCat === cid ? " active" : ""),
+                    onClick: () => setGlossaryCat(cid),
+                  }, clbl))
+                ),
+                filteredTerms.length === 0
+                  ? h("div", { style: { padding: 24, textAlign: "center", color: "var(--dsw-alias-label-secondary,#94a3b8)" } }, t("glossary.empty"))
+                  : h("div", { className: "dit-gloss-grid" },
+                      filteredTerms.map((item) => h("div", { key: item.id, className: "dit-gloss-card" },
+                        h("div", { className: "dit-gloss-head" },
+                          h("span", { className: "dit-gloss-term" }, `${item.icon} ${item.term}`),
+                          h("span", { className: "dit-badge", style: { background: "rgba(59,108,255,0.16)", color: "var(--dit-accent-text, #93b4ff)" } }, catLabels[item.cat] || item.cat)
+                        ),
+                        h("div", { className: "dit-gloss-sum" }, item.summary),
+                        h("div", { className: "dit-gloss-detail" }, item.detail)
+                      ))
+                    )
+              );
+            }
+
+            settingsModal = h("div", {
+              className: "dit-report-backdrop",
+              onClick: () => setSettingsTab(null),
+            },
+              h("div", { className: "dit-settings-modal", onClick: (e) => e.stopPropagation() },
+                h("div", { className: "dit-report-head" },
+                  h("span", { style: { fontWeight: 700, fontSize: 13, marginRight: 6 } }, t("settings.title")),
+                  [
+                    ["general", t("settings.tab.general")],
+                    ["layout", t("settings.tab.layout")],
+                    ["automation", t("settings.tab.automation")],
+                    ["glossary", t("settings.tab.glossary")],
+                  ].map(([tid, tlbl]) => h("button", {
+                    key: tid,
+                    type: "button",
+                    className: "dit-btn" + (settingsTab === tid ? " active" : ""),
+                    onClick: () => setSettingsTab(tid),
+                  }, tlbl)),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn",
+                    style: { marginLeft: "auto" },
+                    onClick: () => setSettingsTab(null),
+                  }, "✕")
+                ),
+                h("div", { className: "dit-settings-body" }, setBody),
+                h("div", { className: "dit-settings-foot" },
+                  h("span", null, t("settings.savedHint")),
+                  h("div", { style: { display: "inline-flex", gap: 6 } },
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn danger",
+                      onClick: async () => {
+                        await saveSettings({ reset: true });
+                        showToast(t("settings.resetOk"), "ok");
+                      },
+                    }, t("settings.reset")),
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn primary",
+                      onClick: () => setSettingsTab(null),
+                    }, t("settings.done"))
+                  )
+                )
+              )
+            );
+          }
+
           const ditTheme = resolvedTheme;
           const rootClass = (embedded ? "dit-embedded" : "") + (cssFullscreen ? " dit-fullscreen-fallback" : "");
           return h("div", {
@@ -5233,7 +6894,8 @@
               viewMode === "graph" ? graphView : listView,
               drawer,
               batchBar,
-              reportModal
+              reportModal,
+              settingsModal
             )
           );
         }
@@ -5316,6 +6978,8 @@
         function SessionTreeOverlayHost({ slotProps } = {}) {
           useInjectCss();
           const ov = useOverlayState();
+          const settings = usePluginSettings();
+          const t = useMemo(() => createTranslator(settings.language), [settings.language]);
           const embeddedActive = useEmbeddedActive();
           const overlayTheme = useResolvedTheme(slotProps && slotProps.useTheme);
           const [miniStat, setMiniStat] = useState({ turns: 0, compactions: 0, running: false });
@@ -5566,8 +7230,8 @@
           }
 
           if (!ov.open) {
-            // When user hides the floating pill, render only toastEl — composer's `🌳 树` button & shortcut still open the panel anytime!
-            if (ov.hidePill) {
+            // When user hides the floating pill (via toggle or Settings), render only toastEl
+            if (ov.hidePill || settings.showFloatingPill === false) {
               return toastEl;
             }
             const pillTop = Math.max(SAFE_TOP_PX + 2, ov.pillPos?.top ?? 52);
@@ -5579,7 +7243,7 @@
                 className: "dit-pill",
                 "data-dit-theme": overlayTheme,
                 style: { top: pillTop + "px", right: pillRight + "px", opacity: Math.max(0.55, ov.opacity ?? 0.94) },
-                title: `点击打开原意进程树（按住可拖动位置，快捷键 ${SURFACE.shortcutLabel}；点右侧 × 可隐藏浮标）`,
+                title: `${t("brand")} (${SURFACE.shortcutLabel})`,
                 onMouseDown: onPillMouseDown,
                 onTouchStart: onPillTouchStart,
                 onKeyDown: (e) => {
@@ -5590,21 +7254,27 @@
                 },
               },
                 h("span", { className: "dit-pill-dot" + (miniStat.running ? " busy" : "") }),
-                h("span", null, "🌳 原意树"),
+                h("span", null, t("pill.label")),
                 miniStat.turns > 0
-                  ? h("span", { style: { opacity: 0.78 } }, `${miniStat.turns}轮` + (miniStat.compactions > 0 ? ` · ${miniStat.compactions}压缩` : ""))
+                  ? h("span", { style: { opacity: 0.78 } }, t("pill.turns", { n: miniStat.turns }) + (miniStat.compactions > 0 ? t("pill.compactions", { n: miniStat.compactions }) : ""))
                   : null,
                 h("button", {
                   type: "button",
                   className: "dit-pill-hide",
-                  title: "隐藏悬浮胶囊（可随时点输入框「🌳 树」打开，右键「🌳 树」或在顶部栏可重新显示）",
-                  "aria-label": "隐藏悬浮胶囊",
+                  title: t("settings.opt.showFloatingPill.desc"),
+                  "aria-label": t("btn.pillHide"),
                   onMouseDown: (e) => e.stopPropagation(),
                   onTouchStart: (e) => e.stopPropagation(),
                   onClick: (e) => {
                     e.stopPropagation();
                     setOverlay({ hidePill: true });
-                    showToast("已隐藏屏幕悬浮胶囊，随时可点输入框「🌳 树」打开（右键「🌳 树」或在顶部栏可恢复）", "info", { durationMs: 4500 });
+                    setPluginSettings({ showFloatingPill: false });
+                    apiJson("/settings", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ showFloatingPill: false }),
+                    }).catch(() => {});
+                    showToast(t("settings.opt.showFloatingPill.desc"), "info", { durationMs: 4200 });
                   },
                 }, "×")
               ),
@@ -5659,6 +7329,8 @@
         function InputTriggerButton({ slotProps } = {}) {
           useInjectCss();
           const ov = useOverlayState();
+          const settings = usePluginSettings();
+          const t = useMemo(() => createTranslator(settings.language), [settings.language]);
           const embeddedActive = useEmbeddedActive();
           if (slotProps && slotProps.sessionId) {
             latestSlotSessionId = String(slotProps.sessionId);
@@ -5666,15 +7338,16 @@
               latestSessionInputActions.set(String(slotProps.sessionId), slotProps.inputActions);
             }
           }
+          if (settings.showInputTrigger === false) {
+            return null;
+          }
           return h("button", {
             type: "button",
             className: "dit-input-trigger" + (ov.open || embeddedActive ? " on" : ""),
-            title: embeddedActive
-              ? "当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）"
-              : `左键：打开/收起原意进程树 (${SURFACE.shortcutLabel}) · 右键：${ov.hidePill ? "显示" : "隐藏"}屏幕悬浮胶囊`,
+            title: `${t("brand")} (${SURFACE.shortcutLabel})`,
             onClick: () => {
               if (embeddedActive) {
-                showToast("当前已在「原意树」原生标签页中（切回「对话」后可用悬浮窗）", "info");
+                showToast(t("tab.label"), "info");
                 return;
               }
               setOverlay((s) => {
@@ -5690,17 +7363,17 @@
             },
             onContextMenu: (e) => {
               e.preventDefault();
-              const nextHide = !ov.hidePill;
-              setOverlay({ hidePill: nextHide });
-              showToast(
-                nextHide
-                  ? "已隐藏屏幕悬浮胶囊，随时可点输入框「🌳 树」打开"
-                  : "已恢复显示屏幕悬浮胶囊",
-                "info",
-                { durationMs: 3600 }
-              );
+              const nextShow = ov.hidePill || settings.showFloatingPill === false;
+              setOverlay({ hidePill: !nextShow });
+              setPluginSettings({ showFloatingPill: nextShow });
+              apiJson("/settings", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ showFloatingPill: nextShow }),
+              }).catch(() => {});
+              showToast(t("settings.opt.showFloatingPill"), "info", { durationMs: 3200 });
             },
-          }, "🌳 树");
+          }, t("trigger.label"));
         }
 
         /* ── Cordis Client Plugin Registration ── */
@@ -5713,6 +7386,7 @@
               ctx.inject(["sessions"], (s) => { hostSessions = s.sessions; });
               ctx.inject(["uiWorkspace"], (s) => { hostWorkspace = s.uiWorkspace; });
               ctx.inject(["conversation"], (s) => { hostConversation = s.conversation; });
+              ctx.inject(["locale"], (s) => { hostLocale = s.locale; });
             }
           } catch { /* ignore */ }
 
@@ -5733,7 +7407,7 @@
               name: "conversation.view",
               id: "intent-tree",
               order: 24,
-              label: () => "原意树",
+              label: () => createTranslator(pluginSettings.language)("tab.label"),
             }, (slotProps) => h(SessionTreeWorkspace, { embedded: true, propSessionId: slotProps && slotProps.sessionId, slotProps })));
           } catch (e) {
             console.warn("[dsh-intent-tree] conversation.view register failed:", e);
@@ -5752,7 +7426,22 @@
         exports.name = PLUGIN_ID;
         exports.inject = ["slots"];
         exports.apply = apply;
-        exports.__test = { computeWorkflowLayout, formatNodeRecall, formatBatchRecall, formatHandoffPack, reclassifyHeuristicTreeIfNeeded, detectSurfaceInfo, SessionTreeWorkspace, StandalonePopoutApp, CSS };
+        exports.__test = {
+          computeWorkflowLayout,
+          formatNodeRecall,
+          formatBatchRecall,
+          formatHandoffPack,
+          reclassifyHeuristicTreeIfNeeded,
+          detectSurfaceInfo,
+          createTranslator,
+          resolveEffectiveLocale,
+          SUPPORTED_LANGS,
+          GLOSSARY_TERMS,
+          CLIENT_DEFAULT_SETTINGS,
+          SessionTreeWorkspace,
+          StandalonePopoutApp,
+          CSS,
+        };
         return module.exports;
       },
     });

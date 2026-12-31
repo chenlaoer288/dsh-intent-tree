@@ -1,7 +1,7 @@
 {
   "name": "dsh-intent-tree",
-  "version": "0.5.1",
-  "description": "DeepSeek Harness 会话原意进程树与压缩点审计插件（适配 DSH 0.4.0-rc.2 / 0.4.1-alpha.1）：主/支线结构化概括树、官方任务树与分段进度条融合、原意锚点防遗忘守护、带回读握手的跨会话交接包、上下文健康度雷达、无损原文透视、轨迹定位、JSON 导出导入与跨屏浮窗。Intent & Compaction Tree plugin for DeepSeek Harness.",
+  "version": "0.6.0",
+  "description": "DeepSeek Harness 会话原意进程树与压缩点审计插件（适配 DSH 0.4.1-alpha.1 / 0.4.0-rc.2）：内置四标签设置中心、5 国语言与跟随系统自动切换、13 词条专有名词解释词典、细粒度布局/显示与自动化策略、主/支线结构树、官方任务树融合、原意锚点防遗忘、回读握手交接包与跨屏浮窗。Intent & Compaction Tree plugin for DeepSeek Harness.",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -54,7 +54,7 @@
   "dsh": {
     "id": "dsh-intent-tree",
     "name": "原意进程树",
-    "version": "0.5.1",
+    "version": "0.6.0",
     "repo": "chenlaoer288/dsh-intent-tree",
     "permissions": "只读会话事件流、本地缓存与报错日志目录读写($DSH_HOME/data/dsh-intent-tree)、独立旁路模型调用(ctx.llm)、Web UI 悬浮窗/标签页与本机跨屏独立浮窗",
     "bundle": {
@@ -73,7 +73,7 @@
     },
     "install": {
       "preferred": "tarball",
-      "tarball": "https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.5.1/dsh-intent-tree-0.5.1.tgz",
+      "tarball": "https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz",
       "git": "https://github.com/chenlaoer288/dsh-intent-tree.git"
     }
   },

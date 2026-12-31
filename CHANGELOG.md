@@ -4,6 +4,25 @@
 
 ---
 
+## [0.6.0] - 2026-12-31
+
+> GitHub Release: [v0.6.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.6.0)
+
+### 新增 (Added — 统一设置中心、多语言国际化与专有名词词典)
+- **⚙️ 四标签统一设置中心（Settings Center）**：
+  - 顶栏常驻 **`⚙️ 设置`** 按钮（即便开启精简模式也始终可见），按 `Esc` 优先关闭，所有配置即时生效并原子持久化至 `$DSH_HOME/data/dsh-intent-tree/settings.json`，支持一键 **`↺ 恢复默认`**。
+- **🌐 5 国语言 + 跟随系统/DSH 语言自动切换（i18n）**：
+  - 支持 **跟随系统 / DSH 自动识别（`auto`）**（优先读取 `@deepseek-ai/dsh-client-locale`，其次 `document.lang` 与浏览器语言），以及手动即时切换 **简体中文（`zh-CN`）**、**繁體中文（`zh-TW`）**、**English（`en`）**、**日本語（`ja`）**、**한국어（`ko`）**，覆盖顶栏、子栏、悬浮胶囊、输入框入口、原生标签页标题、节点卡片、设置面板与词典。
+- **📖 内置 13 词条「专有名词解释词典」+ 悬停通俗解释**：
+  - 设置中心新增可搜索、按分类筛选的专有名词词典（5 国语言全覆盖），用大白话讲清「原意树、主/支线泳道、独立旁路模型、独立推理强度、压缩保真审计、原意锚点、引用释放、回读握手交接包、锯齿雷达、无损原文、官方任务树融合、跨屏浮窗 SSE 桥接、动态下调上限」是什么、怎么用以及会不会影响主对话。
+  - 子栏搜索框右侧新增 **`?`** 快捷入口一键直达词典，并支持开关「界面悬停显示专有名词通俗解释（`showTermTooltips`）」。
+- **🎨 12 项细粒度「布局与显示」实时开关**：
+  - 支持独立开关：屏幕悬浮胶囊（`showFloatingPill`）、输入框 `🌳 树` 入口（`showInputTrigger`）、顶栏精简模式（`compactToolbar`）、主线与统计子栏（`showSubbar`）、分段进度条与耗时（`showSegmentedProgress`）、DSH 会话模式徽标（`showSessionModeBadge`）、压缩点 `⚡` 关卡（`showCompactionNodes`）、工具裁剪标记（`showPruneMarkers`）、支线泳道（`showSideBranches`，关闭即纯主线专注视图）、卡片快捷引用按钮（`showCardQuickRecall`）、卡片底部元信息（`showNodeMeta`）以及默认视图/方向/浮窗形态/透明度。
+- **⚡ 7 项细粒度「自动化策略」开关**：
+  - 将原先单一的「自动提炼」拆分为独立的 **每轮结束自动提炼（`autoAnalyzeOnTurnEnd`）** 与 **压缩完成自动审计保真度（`autoAuditOnCompaction`）**，可只开启压缩自动审计以节省 Token；新增自动防抖延迟调节（`1.0s / 1.8s / 3.5s / 5.0s`）、自动跟随活跃会话（`autoFollowActiveSession`）、跨屏浮窗默认置顶（`popoutAlwaysOnTop`）、交接包默认回读握手（`defaultHandoffHandshake`）及窄屏自动竖向（`autoVerticalOnNarrow`）。
+
+---
+
 ## [0.5.1] - 2026-12-30
 
 > GitHub Release: [v0.5.1](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.5.1)
