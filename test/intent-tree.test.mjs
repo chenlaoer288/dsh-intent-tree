@@ -1284,10 +1284,10 @@ test("v0.6.0 upgrades: 4-tab Settings Center schema, reset, granular automation,
       return { status, json: raw ? JSON.parse(raw) : null };
     };
 
-    // 1. /health reports 0.6.0, supportedLanguages, and defaultSettings
+    // 1. /health reports 0.6.1, supportedLanguages, and defaultSettings
     const h = await invoke("GET", "/dsh-intent-tree/health");
     assert.equal(h.status, 200);
-    assert.equal(h.json.version, "0.6.0");
+    assert.equal(h.json.version, "0.6.1");
     assert.deepEqual(h.json.supportedLanguages, ["auto", "zh-CN", "zh-TW", "en", "ja", "ko"]);
     assert.equal(h.json.settings.language, "auto");
     assert.equal(h.json.settings.showFloatingPill, true);
@@ -1392,6 +1392,266 @@ test("v0.6.0 upgrades: 4-tab Settings Center schema, reset, granular automation,
     for (const term of GLOSSARY_TERMS) {
       for (const loc of locales) {
         assert.ok(term[loc] && term[loc].term && term[loc].summary && term[loc].detail, `Missing ${loc} glossary for ${term.id}`);
+      }
+    }
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v0.6.1 upgrades: incrementalOnly prevents re-auditing compactions & re-summarizing turns; standalone full re-audit options", async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dit-v061-"));
+  try {
+    const store = new IntentTreeStore(tmpDir);
+    let events = [
+      { seq: 1, time: 1736000001000, type: "turn/start", data: { turn: 1 } },
+      { seq: 2, time: 1736000002000, type: "user/message", data: { content: [{ type: "text", text: "搭建 API 网关并启用鉴权" }] } },
+      { seq: 3, time: 1736000003000, type: "assistant/message", data: { turn: 1, step: 1, message: { content: [{ type: "text", text: "已创建网关路由与 JWT 中间件" }] } } },
+      { seq: 4, time: 1736000004000, type: "turn/end", data: { turn: 1, reason: { kind: "stop" } } },
+      {
+        seq: 5,
+        time: 1736000005000,
+        type: "compaction/summary",
+        data: { compactionId: "cmp-1", summary: "已搭建 API 网关并实现 JWT 鉴权", shadowedTokenCount: 15000 },
+      },
+      { seq: 6, time: 1736000006000, type: "turn/start", data: { turn: 2 } },
+      { seq: 7, time: 1736000007000, type: "user/message", data: { content: [{ type: "text", text: "补充速率限制与审计日志" }] } },
+      { seq: 8, time: 1736000008000, type: "assistant/message", data: { turn: 2, step: 1, message: { content: [{ type: "text", text: "已加入限流器与审计写入" }] } } },
+      { seq: 9, time: 1736000009000, type: "turn/end", data: { turn: 2, reason: { kind: "stop" } } },
+    ];
+
+    const llmCalls = [];
+    const fakeLlm = {
+      listProviders: () => [{ id: "p", name: "MockP" }],
+      listModels: async () => [{ provider: "p", id: "m", name: "MockM" }],
+      async *stream(opts) {
+        const msgContent = opts?.messages?.[0]?.content;
+        const prompt = Array.isArray(msgContent)
+          ? msgContent.map((b) => String(b?.text || "")).join("\n")
+          : String(msgContent || "");
+        const isCompAudit = prompt.includes("fidelityScore") || String(opts?.system || "").includes("保真度");
+        llmCalls.push({ kind: isCompAudit ? "compaction" : "turns", prompt });
+        if (isCompAudit) {
+          yield {
+            type: "text-delta",
+            text: JSON.stringify({
+              fidelityScore: 92,
+              summaryDigest: "保留了核心网关与鉴权要求",
+              keptPoints: ["API 网关", "JWT 鉴权"],
+              lostRequirements: [],
+              distortionWarnings: [],
+            }),
+          };
+        } else {
+          const turnMatches = [...prompt.matchAll(/=== Turn #(\d+)/g)].map((m) => Number(m[1]));
+          yield {
+            type: "text-delta",
+            text: JSON.stringify({
+              nodes: turnMatches.map((tn) => ({
+                turn: tn,
+                branch: "main",
+                branchTopic: "主线推进",
+                relevance: 95,
+                title: `LLM 提炼轮次 #${tn}`,
+                userTask: `需求 #${tn}`,
+                didWhat: `已完成 #${tn}`,
+                status: "done",
+                completion: 100,
+                openIssues: [],
+                mainlineRelation: "推进主线",
+              })),
+            }),
+          };
+        }
+        yield { type: "finish", reason: { kind: "stop" } };
+      },
+    };
+
+    const runtime = createIntentTreeRuntime({
+      store,
+      getSessions: () => ({
+        get: (id) => id === "s-inc" ? ({
+          id: "s-inc",
+          header: { id: "s-inc", cwd: "/repo/inc", createdAt: 1736000000000 },
+          snapshotEvents: () => events,
+        }) : null,
+      }),
+      getSessionQuery: () => null,
+      getSessionData: () => null,
+      getSessionPersistence: () => null,
+      getLlm: () => fakeLlm,
+      getAuxiliaryModel: () => null,
+    });
+
+    const invoke = async (method, urlPath, body) => {
+      const req = {
+        method,
+        url: urlPath,
+        headers: { host: "127.0.0.1:43120" },
+        async *[Symbol.asyncIterator]() {
+          if (body !== undefined) yield Buffer.from(JSON.stringify(body), "utf8");
+        },
+      };
+      let status = 200;
+      let raw = "";
+      const res = { writeHead(s) { status = s; }, end(chunk) { if (chunk) raw += String(chunk); } };
+      await runtime.handleHttp(req, res);
+      return { status, json: raw ? JSON.parse(raw) : null };
+    };
+
+    const waitDone = async () => {
+      for (let i = 0; i < 60; i += 1) {
+        const st = await invoke("GET", "/dsh-intent-tree/analyze/status?sessionId=s-inc");
+        if (!st.json.status.running) return st.json.status;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      throw new Error("analysis timeout");
+    };
+
+    // Default settings have incrementalOnly=true and showReauditAllBtn=false
+    const h0 = await invoke("GET", "/dsh-intent-tree/health");
+    assert.equal(h0.json.settings.incrementalOnly, true);
+    assert.equal(h0.json.settings.showReauditAllBtn, false);
+
+    // 1. turns-missing summarizes ONLY the 2 unsummarized turns (and 0 compactions!)
+    const r1 = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "turns-missing" });
+    assert.equal(r1.json.started, true);
+    assert.equal(r1.json.status.turnsTotal, 2);
+    assert.equal(r1.json.status.compactionsTotal, 0);
+    await waitDone();
+    assert.equal(llmCalls.length, 1);
+    assert.equal(llmCalls[0].kind, "turns");
+
+    // 2. Repeating turns-missing spends 0 LLM calls and returns alreadyComplete=true
+    const r1Again = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "turns-missing" });
+    assert.equal(r1Again.json.started, false);
+    assert.equal(r1Again.json.alreadyComplete, true);
+    assert.equal(llmCalls.length, 1);
+
+    // 3. compactions-missing audits ONLY the 1 unaudited compaction (and 0 turns!)
+    const r2 = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "compactions-missing" });
+    assert.equal(r2.json.started, true);
+    assert.equal(r2.json.status.compactionsTotal, 1);
+    assert.equal(r2.json.status.turnsTotal, 0);
+    await waitDone();
+    assert.equal(llmCalls.length, 2);
+    assert.equal(llmCalls[1].kind, "compaction");
+
+    // 4. Repeating compactions-missing OR default mode="compactions" (with incrementalOnly=true) spends 0 LLM calls!
+    const r2AgainA = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "compactions-missing" });
+    assert.equal(r2AgainA.json.alreadyComplete, true);
+    const r2AgainB = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "compactions" });
+    assert.equal(r2AgainB.json.alreadyComplete, true);
+    assert.equal(llmCalls.length, 2);
+
+    // 5. Trailing non-content event shifts Turn 2's endSeq + new Turn 3 + new Compaction #2 arrive:
+    //    Finished LLM Turn 1 & Turn 2 MUST remain source==="llm" (not invalidated by endSeq drift!),
+    //    and Compaction #1 MUST retain its cached audit!
+    events = [
+      ...events,
+      { seq: 10, time: 1736000010000, type: "workspace/changes", data: { turn: 2, files: ["rate-limit.js"] } },
+      {
+        seq: 11,
+        time: 1736000011000,
+        type: "compaction/summary",
+        data: { compactionId: "cmp-2", summary: "补充了速率限制与审计日志", shadowedTokenCount: 22000 },
+      },
+      { seq: 12, time: 1736000012000, type: "turn/start", data: { turn: 3 } },
+      { seq: 13, time: 1736000013000, type: "user/message", data: { content: [{ type: "text", text: "补充监控告警指标" }] } },
+      { seq: 14, time: 1736000014000, type: "assistant/message", data: { turn: 3, step: 1, message: { content: [{ type: "text", text: "已接入 Prometheus 指标" }] } } },
+      { seq: 15, time: 1736000015000, type: "turn/end", data: { turn: 3, reason: { kind: "stop" } } },
+    ];
+
+    const tFresh = await invoke("GET", "/dsh-intent-tree/tree?sessionId=s-inc&force=1");
+    assert.equal(tFresh.json.tree.nodes.find((n) => n.turn === 1).source, "llm");
+    assert.equal(tFresh.json.tree.nodes.find((n) => n.turn === 2).source, "llm");
+    assert.equal(tFresh.json.tree.nodes.find((n) => n.turn === 3).source, "heuristic");
+    assert.equal(tFresh.json.tree.stats.auditedCompactions, 1);
+    assert.equal(tFresh.json.tree.stats.unauditedCompactions, 1);
+
+    // 6. turns-missing now processes ONLY Turn #3 (1 turn, NOT Turns #1~#2!)
+    const r3 = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "turns-missing" });
+    assert.equal(r3.json.started, true);
+    assert.equal(r3.json.status.turnsTotal, 1);
+    await waitDone();
+    assert.equal(llmCalls.length, 3);
+    assert.ok(llmCalls[2].prompt.includes("=== Turn #3"));
+    assert.ok(!llmCalls[2].prompt.includes("=== Turn #1"));
+    assert.ok(!llmCalls[2].prompt.includes("=== Turn #2"));
+
+    // 7. compactions-missing now audits ONLY Compaction #2 (1 compaction, NOT Compaction #1!)
+    const r4 = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "compactions-missing" });
+    assert.equal(r4.json.started, true);
+    assert.equal(r4.json.status.compactionsTotal, 1);
+    await waitDone();
+    assert.equal(llmCalls.length, 4);
+    assert.ok(llmCalls[3].prompt.includes("补充了速率限制与审计日志"));
+
+    // 8. Standalone compactions-all explicitly re-audits ALL 2 compactions even while incrementalOnly=true
+    const rAllComp = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "compactions-all" });
+    assert.equal(rAllComp.json.started, true);
+    assert.equal(rAllComp.json.status.compactionsTotal, 2);
+    assert.equal(rAllComp.json.status.turnsTotal, 0);
+    await waitDone();
+    assert.equal(llmCalls.length, 6);
+
+    // 9. Standalone turns-all explicitly re-summarizes ALL 3 turns
+    const rAllTurns = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "turns-all" });
+    assert.equal(rAllTurns.json.started, true);
+    assert.equal(rAllTurns.json.status.turnsTotal, 3);
+    assert.equal(rAllTurns.json.status.compactionsTotal, 0);
+    await waitDone();
+    assert.equal(llmCalls.length, 7);
+
+    // 10. Turning incrementalOnly=false makes mode="compactions" re-audit all; reset restores incrementalOnly=true
+    const setOff = await invoke("POST", "/dsh-intent-tree/settings", { incrementalOnly: false, showReauditAllBtn: true });
+    assert.equal(setOff.json.settings.incrementalOnly, false);
+    assert.equal(setOff.json.settings.showReauditAllBtn, true);
+    const rFullWhenOff = await invoke("POST", "/dsh-intent-tree/analyze", { sessionId: "s-inc", mode: "compactions" });
+    assert.equal(rFullWhenOff.json.started, true);
+    assert.equal(rFullWhenOff.json.status.compactionsTotal, 2);
+    await waitDone();
+    const setReset = await invoke("POST", "/dsh-intent-tree/settings", { reset: true });
+    assert.equal(setReset.json.settings.incrementalOnly, true);
+    assert.equal(setReset.json.settings.showReauditAllBtn, false);
+
+    // 11. Verify new i18n keys exist across all 5 languages
+    const clientSrc = await fsp.readFile(path.resolve("client.js"), "utf8");
+    let loadedSpec = null;
+    const sandbox = {
+      window: { __ModuleLoader__: { load(spec) { loadedSpec = spec; } }, innerWidth: 1440, innerHeight: 900, location: { port: "43120", origin: "http://127.0.0.1:43120" } },
+      navigator: { userAgent: "Electron", platform: "Win32", language: "zh-CN", languages: ["zh-CN"] },
+      location: { port: "43120", origin: "http://127.0.0.1:43120" },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      console, URL, URLSearchParams, Map, Set, Math, JSON, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+    };
+    vm.runInNewContext(clientSrc, sandbox);
+    const mod = loadedSpec.factory(() => ({
+      createElement: () => null,
+      Fragment: Symbol(),
+      useState: (v) => [typeof v === "function" ? v() : v, () => {}],
+      useEffect: () => {},
+      useCallback: (f) => f,
+      useRef: () => ({}),
+      useMemo: (f) => f(),
+    }));
+    const { createTranslator } = mod.__test;
+    for (const loc of ["zh-CN", "zh-TW", "en", "ja", "ko"]) {
+      const tr = createTranslator(loc);
+      for (const k of [
+        "btn.extractAllDone",
+        "btn.reextractAll",
+        "btn.auditPending",
+        "btn.auditAllDone",
+        "btn.reauditAll",
+        "btn.reauditAllShort",
+        "settings.opt.incrementalOnly",
+        "settings.opt.showReauditAllBtn",
+        "settings.sec.manualFull",
+        "toast.turnsDone",
+        "toast.compactionsDone",
+      ]) {
+        assert.notEqual(tr(k), k, `Missing i18n key ${k} in ${loc}`);
       }
     }
   } finally {

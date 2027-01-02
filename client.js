@@ -12,7 +12,7 @@
         const { useState, useEffect, useCallback, useRef, useMemo } = react;
 
         const PLUGIN_ID = "dsh-intent-tree";
-        const CLIENT_VERSION = "0.6.0";
+        const CLIENT_VERSION = "0.6.1";
         const API_BASE = "/dsh-intent-tree";
         const STORAGE_KEY = "dsh-intent-tree:ui-v1";
         const SETTINGS_STORAGE_KEY = "dsh-intent-tree:settings-v1";
@@ -40,6 +40,7 @@
           reasoningEffort: "",
           batchSize: 6,
           language: "auto",
+          incrementalOnly: true,
           autoAnalyze: false,
           autoAnalyzeOnTurnEnd: false,
           autoAuditOnCompaction: false,
@@ -63,6 +64,7 @@
           showCardQuickRecall: true,
           showNodeMeta: true,
           compactToolbar: false,
+          showReauditAllBtn: false,
           showTermTooltips: true,
         };
 
@@ -155,10 +157,22 @@
             "pill.compactions": " · {n}压缩",
             "trigger.label": "🌳 树",
             "btn.backCurrent": "回当前会话",
-            "btn.extract": "提炼摘要 ({n}待析)",
+            "btn.extract": "提炼摘要 ({n}未析)",
             "btn.extractInc": "增量提炼",
+            "btn.extractAllDone": "摘要已全析",
+            "btn.reextractAll": "↻ 重炼全部摘要 ({n})",
             "btn.stop": "停止 ({done}/{total})",
             "btn.audit": "审计压缩 ({n})",
+            "btn.auditPending": "审计未审压缩 ({n})",
+            "btn.auditAllDone": "压缩已全审 ({n})",
+            "btn.reauditAll": "↻ 重审全部压缩 ({n})",
+            "btn.reauditAllShort": "↻ 重审全部压缩",
+            "btn.auditRest": "审计其余 {n} 个未审压缩",
+            "toast.turnsDone": "全部轮次摘要均已提炼，未重复消耗 Token；如需重炼可在「⚙️ 设置 → 自动化策略」使用「重炼全部摘要」",
+            "toast.compactionsDone": "全部压缩点均已审计完成，未重复消耗 Token；如需全量重审请使用「重审全部压缩」",
+            "toast.allDone": "全部轮次与压缩点均已完成分析，可打开「📊 报告」查看总览",
+            "toast.openReport": "打开报告",
+            "toast.openAuditTab": "查看压缩审查",
             "btn.report": "📊 报告",
             "btn.handoff": "📦 交接",
             "btn.errors": "⚠ 报错 ({n})",
@@ -258,6 +272,8 @@
             "settings.opt.showInputTrigger.desc": "在 DSH 聊天输入框右侧工具栏展示快捷开关按钮",
             "settings.opt.compactToolbar": "顶栏精简模式",
             "settings.opt.compactToolbar.desc": "隐藏顶栏中的次要按钮（如跨屏浮窗/尺寸快捷按钮），保持工具栏清爽不换行",
+            "settings.opt.showReauditAllBtn": "顶栏显示独立「↻ 重审全部压缩」按钮",
+            "settings.opt.showReauditAllBtn.desc": "开启后在顶栏直接提供单独的「重审全部压缩」入口（平时也可在「⚙️ 设置」或「📊 报告 → 压缩审查」一键触发）",
             "settings.opt.showSubbar": "显示主线目标与统计子栏",
             "settings.opt.showSubbar.desc": "展示锁定主线目标、轮次统计、过滤按钮与搜索框",
             "settings.opt.showSegmentedProgress": "显示官方同款分段进度条与耗时",
@@ -276,8 +292,12 @@
             "settings.opt.showNodeMeta.desc": "在卡片底栏展示未决问题计数、Token 消耗与工具调用次数",
             "settings.opt.showTermTooltips": "界面悬停显示专有名词通俗解释",
             "settings.opt.showTermTooltips.desc": "鼠标停留在「原意锚点」「压缩审计」「交接包」等按钮上时展示通俗说明",
-            "settings.sec.autoLlm": "旁路模型自动分析（会按所选旁路模型消耗 Token）",
+            "settings.sec.autoLlm": "旁路模型增量与自动分析（按所选旁路模型消耗 Token）",
+            "settings.sec.manualFull": "手动全量重跑（单独选项 · 会覆盖已分析结果）",
+            "settings.sec.manualFullDesc": "日常点击顶栏按钮默认仅处理新增/未审计项；仅当你更换了更强旁路模型或调整了原意锚点需要彻底重算时，再使用下方全量重跑按钮。",
             "settings.sec.autoUx": "界面与窗口自动化（0 Token 本地逻辑）",
+            "settings.opt.incrementalOnly": "仅处理未提炼轮次与未审计压缩（防重复烧 Token）",
+            "settings.opt.incrementalOnly.desc": "默认开启：顶栏「提炼摘要」「审计压缩」及自动触发仅处理尚未分析过的项，自动跳过已完成项；关闭后顶栏按钮将每次全量重跑",
             "settings.opt.autoAnalyzeOnTurnEnd": "每轮对话结束后自动提炼摘要",
             "settings.opt.autoAnalyzeOnTurnEnd.desc": "主会话每完成一轮，后台自动用旁路模型补齐该轮结构化概括（默认关闭以节省 Token）",
             "settings.opt.autoAuditOnCompaction": "每次上下文压缩完成后自动审计保真度",
@@ -308,10 +328,22 @@
             "pill.compactions": " · {n}壓縮",
             "trigger.label": "🌳 樹",
             "btn.backCurrent": "回目前會話",
-            "btn.extract": "提煉摘要 ({n}待析)",
+            "btn.extract": "提煉摘要 ({n}未析)",
             "btn.extractInc": "增量提煉",
+            "btn.extractAllDone": "摘要已全析",
+            "btn.reextractAll": "↻ 重煉全部摘要 ({n})",
             "btn.stop": "停止 ({done}/{total})",
             "btn.audit": "審計壓縮 ({n})",
+            "btn.auditPending": "審計未審壓縮 ({n})",
+            "btn.auditAllDone": "壓縮已全審 ({n})",
+            "btn.reauditAll": "↻ 重審全部壓縮 ({n})",
+            "btn.reauditAllShort": "↻ 重審全部壓縮",
+            "btn.auditRest": "審計其餘 {n} 個未審壓縮",
+            "toast.turnsDone": "全部輪次摘要均已提煉，未重複消耗 Token；如需重煉請至「⚙️ 設定 → 自動化策略」使用「重煉全部摘要」",
+            "toast.compactionsDone": "全部壓縮點均已審計完成，未重複消耗 Token；如需全量重審請使用「重審全部壓縮」",
+            "toast.allDone": "全部輪次與壓縮點均已完成分析，可開啟「📊 報告」檢視總覽",
+            "toast.openReport": "開啟報告",
+            "toast.openAuditTab": "檢視壓縮審查",
             "btn.report": "📊 報告",
             "btn.handoff": "📦 交接",
             "btn.errors": "⚠ 報錯 ({n})",
@@ -411,6 +443,8 @@
             "settings.opt.showInputTrigger.desc": "在 DSH 聊天輸入框右側工具列展示快捷開關按鈕",
             "settings.opt.compactToolbar": "頂欄精簡模式",
             "settings.opt.compactToolbar.desc": "隱藏頂欄次要按鈕，保持工具列清爽",
+            "settings.opt.showReauditAllBtn": "頂欄顯示獨立「↻ 重審全部壓縮」按鈕",
+            "settings.opt.showReauditAllBtn.desc": "開啟後在頂欄直接顯示單獨的「重審全部壓縮」按鈕（平時亦可在「⚙️ 設定」或「📊 報告 → 壓縮審查」觸發）",
             "settings.opt.showSubbar": "顯示主線目標與統計子欄",
             "settings.opt.showSubbar.desc": "展示鎖定主線目標、輪次統計、過濾按鈕與搜尋框",
             "settings.opt.showSegmentedProgress": "顯示官方同款分段進度條與耗時",
@@ -429,8 +463,12 @@
             "settings.opt.showNodeMeta.desc": "在卡片底欄展示未決問題計數、Token 消耗與工具呼叫次數",
             "settings.opt.showTermTooltips": "介面懸停顯示專有名詞通俗解釋",
             "settings.opt.showTermTooltips.desc": "滑鼠停留在專有名詞按鈕上時展示通俗說明",
-            "settings.sec.autoLlm": "旁路模型自動分析（按所選旁路模型消耗 Token）",
+            "settings.sec.autoLlm": "旁路模型增量與自動分析（按所選旁路模型消耗 Token）",
+            "settings.sec.manualFull": "手動全量重跑（單獨選項 · 會覆蓋已分析結果）",
+            "settings.sec.manualFullDesc": "日常點擊頂欄按鈕預設僅處理新增／未審計項目；僅於更換更強模型或調整原意錨點需重算時使用下方全量重跑。",
             "settings.sec.autoUx": "介面與視窗自動化（0 Token 本機邏輯）",
+            "settings.opt.incrementalOnly": "僅處理未提煉輪次與未審計壓縮（防重複耗 Token）",
+            "settings.opt.incrementalOnly.desc": "預設開啟：頂欄「提煉摘要」「審計壓縮」與自動觸發僅處理尚未分析的項目；關閉後頂欄按鈕將每次全量重跑",
             "settings.opt.autoAnalyzeOnTurnEnd": "每輪對話結束後自動提煉摘要",
             "settings.opt.autoAnalyzeOnTurnEnd.desc": "主會話每完成一輪，後台自動以旁路模型補齊結構化概括",
             "settings.opt.autoAuditOnCompaction": "每次上下文壓縮完成後自動審計保真度",
@@ -463,8 +501,20 @@
             "btn.backCurrent": "Active Chat",
             "btn.extract": "Summarize ({n} left)",
             "btn.extractInc": "Sync Diff",
+            "btn.extractAllDone": "All Summarized",
+            "btn.reextractAll": "↻ Re-summarize All ({n})",
             "btn.stop": "Stop ({done}/{total})",
             "btn.audit": "Audit ({n})",
+            "btn.auditPending": "Audit New ({n})",
+            "btn.auditAllDone": "All Audited ({n})",
+            "btn.reauditAll": "↻ Re-audit All ({n})",
+            "btn.reauditAllShort": "↻ Re-audit All",
+            "btn.auditRest": "Audit {n} Unaudited",
+            "toast.turnsDone": "All turns are already summarized (0 tokens spent). Use 'Re-summarize All' in Settings to overwrite.",
+            "toast.compactionsDone": "All compactions are already audited (0 tokens spent). Use 'Re-audit All' to force a full re-audit.",
+            "toast.allDone": "All turns and compactions are already analyzed. Open Report for the overview.",
+            "toast.openReport": "Open Report",
+            "toast.openAuditTab": "Open Audit Tab",
             "btn.report": "📊 Report",
             "btn.handoff": "📦 Handoff",
             "btn.errors": "⚠ Errors ({n})",
@@ -564,6 +614,8 @@
             "settings.opt.showInputTrigger.desc": "Show the compact toggle button on the right side of the DSH chat input bar",
             "settings.opt.compactToolbar": "Compact Toolbar Mode",
             "settings.opt.compactToolbar.desc": "Hide secondary top-bar controls (pop-out / preset sizes) for a cleaner bar",
+            "settings.opt.showReauditAllBtn": "Show Standalone '↻ Re-audit All' Button in Top Bar",
+            "settings.opt.showReauditAllBtn.desc": "Display a dedicated full compaction re-audit button on the top bar (also available in Settings & Report → Compactions)",
             "settings.opt.showSubbar": "Show Mainline Goal & Stats Subbar",
             "settings.opt.showSubbar.desc": "Display the locked mainline goal, counters, filter buttons, and search input",
             "settings.opt.showSegmentedProgress": "Show Segmented Progress Bar & Duration",
@@ -582,8 +634,12 @@
             "settings.opt.showNodeMeta.desc": "Show open issue count, token usage, and tool count at the bottom of each card",
             "settings.opt.showTermTooltips": "Show Plain-Language Tooltips on Specialized Terms",
             "settings.opt.showTermTooltips.desc": "Show helpful explanations when hovering over terms like Anchors, Compaction Audit, or Handoff",
-            "settings.sec.autoLlm": "Sidecar LLM Automation (Consumes Sidecar Tokens)",
+            "settings.sec.autoLlm": "Incremental Scope & Sidecar Automation (Consumes Tokens)",
+            "settings.sec.manualFull": "Manual Full Re-run (Standalone Actions · Overwrites Existing)",
+            "settings.sec.manualFullDesc": "Top-bar buttons skip already-analyzed items by default. Use these standalone actions only when switching to a stronger model or re-checking updated anchors.",
             "settings.sec.autoUx": "Window & UX Automation (0-Token Local Logic)",
+            "settings.opt.incrementalOnly": "Incremental Only — Process Unanalyzed Turns & Unaudited Compactions",
+            "settings.opt.incrementalOnly.desc": "On by default: top-bar Summarize, Audit, and auto-triggers skip already-completed items to save tokens. Turn off to re-run everything each click.",
             "settings.opt.autoAnalyzeOnTurnEnd": "Auto-Summarize After Each Turn Ends",
             "settings.opt.autoAnalyzeOnTurnEnd.desc": "Automatically refine each newly completed turn in the background via the sidecar model",
             "settings.opt.autoAuditOnCompaction": "Auto-Audit Compaction Fidelity After Compaction",
@@ -614,10 +670,22 @@
             "pill.compactions": " · {n}圧縮",
             "trigger.label": "🌳 ツリー",
             "btn.backCurrent": "現在の会話へ",
-            "btn.extract": "要約抽出 ({n}件)",
+            "btn.extract": "要約抽出 ({n}未処理)",
             "btn.extractInc": "差分抽出",
+            "btn.extractAllDone": "全要約済",
+            "btn.reextractAll": "↻ 全ターン再要約 ({n})",
             "btn.stop": "停止 ({done}/{total})",
             "btn.audit": "圧縮監査 ({n})",
+            "btn.auditPending": "未監査を監査 ({n})",
+            "btn.auditAllDone": "全監査済 ({n})",
+            "btn.reauditAll": "↻ 全圧縮を再監査 ({n})",
+            "btn.reauditAllShort": "↻ 全圧縮再監査",
+            "btn.auditRest": "残り {n} 件の未監査を監査",
+            "toast.turnsDone": "全ターンの要約は完了済です（トークン未消費）。再実行は設定の「全ターン再要約」から行えます。",
+            "toast.compactionsDone": "全圧縮点の監査は完了済です（トークン未消費）。全件やり直す場合は「全圧縮を再監査」を使用してください。",
+            "toast.allDone": "全ターン・圧縮点の分析が完了済です。「📊 レポート」から確認できます。",
+            "toast.openReport": "レポートを開く",
+            "toast.openAuditTab": "圧縮監査を開く",
             "btn.report": "📊 レポート",
             "btn.handoff": "📦 引継ぎ",
             "btn.errors": "⚠ エラー ({n})",
@@ -717,6 +785,8 @@
             "settings.opt.showInputTrigger.desc": "DSH チャット入力欄の右側にクイック起動ボタンを表示します",
             "settings.opt.compactToolbar": "コンパクトツールバー",
             "settings.opt.compactToolbar.desc": "上部バーの補助ボタンを隠してすっきり表示します",
+            "settings.opt.showReauditAllBtn": "上部バーに独立「↻ 全圧縮再監査」ボタンを表示",
+            "settings.opt.showReauditAllBtn.desc": "オンにすると上部バーに全件再監査ボタンを常設表示します（設定・レポート画面からも実行可能）",
             "settings.opt.showSubbar": "本流目標・統計サブバーを表示",
             "settings.opt.showSubbar.desc": "本流目標、各種カウント、フィルター、検索欄を表示します",
             "settings.opt.showSegmentedProgress": "セグメント進捗バーと経過時間を表示",
@@ -735,8 +805,12 @@
             "settings.opt.showNodeMeta.desc": "未解決数やトークン消費量などをカード下部に表示します",
             "settings.opt.showTermTooltips": "専門用語のホバー解説を表示",
             "settings.opt.showTermTooltips.desc": "ボタンやバッジにカーソルを合わせると分かりやすい説明を表示します",
-            "settings.sec.autoLlm": "サイドカー AI 自動分析（サイドカートークン消費）",
+            "settings.sec.autoLlm": "差分処理とサイドカー AI 自動分析（トークン消費）",
+            "settings.sec.manualFull": "手動フル再実行（独立オプション・既存結果を上書き）",
+            "settings.sec.manualFullDesc": "通常は未処理分のみ実行されます。より強力なモデルへ変更した場合やアンカー更新後に全件やり直したい時のみ使用してください。",
             "settings.sec.autoUx": "画面・ウィンドウ自動化（0 トークン）",
+            "settings.opt.incrementalOnly": "未要約ターンと未監査圧縮のみ処理（重複消費を防止）",
+            "settings.opt.incrementalOnly.desc": "初期有効：要約・圧縮監査・自動実行で処理済項目を自動スキップします。オフにすると毎回全件を再実行します",
             "settings.opt.autoAnalyzeOnTurnEnd": "各ターン終了後に自動で要約抽出",
             "settings.opt.autoAnalyzeOnTurnEnd.desc": "新しいターンが完了するたびにバックグラウンドで構造化要約を補完します",
             "settings.opt.autoAuditOnCompaction": "圧縮完了後に自動で忠実度監査を実行",
@@ -767,10 +841,22 @@
             "pill.compactions": " · {n}압축",
             "trigger.label": "🌳 트리",
             "btn.backCurrent": "현재 대화로",
-            "btn.extract": "요약 추출 ({n}대기)",
+            "btn.extract": "요약 추출 ({n}미분석)",
             "btn.extractInc": "증분 추출",
+            "btn.extractAllDone": "전체 요약됨",
+            "btn.reextractAll": "↻ 전체 요약 다시 추출 ({n})",
             "btn.stop": "중지 ({done}/{total})",
             "btn.audit": "압축 감사 ({n})",
+            "btn.auditPending": "미감사 압축 감사 ({n})",
+            "btn.auditAllDone": "압축 감사 완료 ({n})",
+            "btn.reauditAll": "↻ 전체 압축 재감사 ({n})",
+            "btn.reauditAllShort": "↻ 전체 압축 재감사",
+            "btn.auditRest": "남은 미감사 {n}건 감사",
+            "toast.turnsDone": "모든 턴 요약이 이미 완료되었습니다(토큰 미소모). 다시 추출하려면 설정에서 '전체 요약 다시 추출'을 사용하세요.",
+            "toast.compactionsDone": "모든 압축 지점 감사가 이미 완료되었습니다(토큰 미소모). 전체 재감사는 '전체 압축 재감사'를 사용하세요.",
+            "toast.allDone": "모든 턴과 압축 지점 분석이 완료되었습니다. 리포트에서 확인하세요.",
+            "toast.openReport": "리포트 열기",
+            "toast.openAuditTab": "압축 감사 보기",
             "btn.report": "📊 리포트",
             "btn.handoff": "📦 인수인계",
             "btn.errors": "⚠ 오류 ({n})",
@@ -870,6 +956,8 @@
             "settings.opt.showInputTrigger.desc": "DSH 채팅 입력창 우측에 빠른 열기 버튼을 표시합니다",
             "settings.opt.compactToolbar": "컴팩트 툴바 모드",
             "settings.opt.compactToolbar.desc": "상단 바의 보조 버튼을 숨겨 깔끔하게 유지합니다",
+            "settings.opt.showReauditAllBtn": "상단 바에 독립 '↻ 전체 압축 재감사' 버튼 표시",
+            "settings.opt.showReauditAllBtn.desc": "켜면 상단 바에 전체 압축 재감사 전용 버튼을 바로 표시합니다 (설정·리포트에서도 실행 가능)",
             "settings.opt.showSubbar": "메인 목표 및 통계 서브바 표시",
             "settings.opt.showSubbar.desc": "고정 목표, 턴 통계, 필터 및 검색 입력창을 표시합니다",
             "settings.opt.showSegmentedProgress": "분할 진행률 막대 및 경과 시간 표시",
@@ -888,8 +976,12 @@
             "settings.opt.showNodeMeta.desc": "미해결 항목 수, 토큰 사용량, 도구 호출 횟수를 표시합니다",
             "settings.opt.showTermTooltips": "전문 용어 마우스 오버 설명 표시",
             "settings.opt.showTermTooltips.desc": "앵커·압축 감사·인수인계 등의 버튼에 마우스를 올리면 쉬운 설명을 보여줍니다",
-            "settings.sec.autoLlm": "사이드카 AI 자동 분석 (사이드카 토큰 소모)",
+            "settings.sec.autoLlm": "증분 범위 및 사이드카 AI 자동 분석 (토큰 소모)",
+            "settings.sec.manualFull": "수동 전체 재실행 (별도 옵션 · 기존 결과 덮어쓰기)",
+            "settings.sec.manualFullDesc": "기본적으로 상단 버튼은 미처리 항목만 실행합니다. 모델을 변경했거나 앵커를 수정해 전체 재계산이 필요할 때만 아래 버튼을 사용하세요.",
             "settings.sec.autoUx": "화면·창 자동화 (0 토큰 로컬 동작)",
+            "settings.opt.incrementalOnly": "미요약 턴 및 미감사 압축만 처리 (중복 토큰 소모 방지)",
+            "settings.opt.incrementalOnly.desc": "기본 활성화: 요약·압축 감사·자동 실행 시 이미 완료된 항목을 자동 건너뜁니다. 끄면 매번 전체를 다시 실행합니다",
             "settings.opt.autoAnalyzeOnTurnEnd": "매 턴 종료 시 자동으로 요약 추출",
             "settings.opt.autoAnalyzeOnTurnEnd.desc": "새 턴이 끝날 때마다 백그라운드에서 구조화 요약을 자동 보완합니다",
             "settings.opt.autoAuditOnCompaction": "컨텍스트 압축 완료 후 자동으로 보존율 감사",
@@ -4335,16 +4427,32 @@
               });
               if (resp?.status) setAnalysisStatus(resp.status);
               if (resp?.alreadyComplete) {
-                showToast("全部轮次与压缩点均已完成提炼，可打开「📊 报告」查看总览", "ok", { actionLabel: "打开报告", actionTab: "overview", durationMs: 4500 });
+                const isComp = mode === "compactions-missing" || mode === "compactions";
+                const isTurn = mode === "turns-missing";
+                showToast(
+                  isComp ? t("toast.compactionsDone") : (isTurn ? t("toast.turnsDone") : t("toast.allDone")),
+                  "ok",
+                  {
+                    actionLabel: isComp ? t("toast.openAuditTab") : t("toast.openReport"),
+                    actionTab: isComp ? "compactions" : "overview",
+                    durationMs: 5200,
+                  }
+                );
               } else {
                 const effLabel = resp?.status?.reasoningEffort ? `（推理强度：${resp.status.reasoningEffort}）` : "";
-                showToast(`独立提炼已启动${effLabel}，不影响当前对话`, "ok");
+                const tCnt = Number(resp?.status?.turnsTotal || 0);
+                const cCnt = Number(resp?.status?.compactionsTotal || 0);
+                const scopeParts = [];
+                if (tCnt > 0) scopeParts.push(`${tCnt} 轮摘要`);
+                if (cCnt > 0) scopeParts.push(`${cCnt} 个压缩点`);
+                const scopeText = scopeParts.length > 0 ? `（本次处理 ${scopeParts.join(" + ")}）` : "";
+                showToast(`独立旁路分析已启动${scopeText}${effLabel}，不影响当前对话`, "ok");
               }
             } catch (e) {
               refreshErrors();
               showToast("启动失败：" + String(e?.message || e), "err");
             }
-          }, [viewSid, selectedModelKey, reasoningEffort, refreshErrors]);
+          }, [viewSid, selectedModelKey, reasoningEffort, refreshErrors, t]);
 
           const stopAnalyze = useCallback(async () => {
             if (!viewSid) return;
@@ -4771,6 +4879,12 @@
           };
 
           const stats = tree?.stats || {};
+          const unsummarizedTurns = Math.max(0, Number(stats.totalTurns || 0) - Number(stats.llmTurns || 0));
+          const summaryCompList = (Array.isArray(tree?.compactions) ? tree.compactions : []).filter((c) => c.kind === "summary" && c.summaryText);
+          const unauditedCompactions = Number.isFinite(Number(stats.unauditedCompactions))
+            ? Number(stats.unauditedCompactions)
+            : summaryCompList.filter((c) => !c.audit).length;
+          const incrementalOnly = settings.incrementalOnly !== false;
           const models = Array.isArray(health?.models) ? health.models : [];
           const selectedModelObj = models.find((m) => (m.provider + "::" + m.model) === selectedModelKey) || null;
           const modelEfforts = Array.isArray(selectedModelObj?.reasoningEfforts) ? selectedModelObj.reasoningEfforts : [];
@@ -4883,20 +4997,37 @@
               : h(react.Fragment, null,
                   h("button", {
                     type: "button",
-                    className: "dit-btn primary",
-                    title: getTermTooltip("sidecar_model", activeLocale, "用独立旁路模型逐批提炼尚未总结的轮次与压缩点"),
-                    onClick: () => triggerAnalyze("missing"),
-                  }, stats.llmTurns < stats.totalTurns
-                    ? t("btn.extract", { n: stats.totalTurns - stats.llmTurns })
-                    : t("btn.extractInc")
+                    className: "dit-btn" + (!incrementalOnly || unsummarizedTurns > 0 ? " primary" : ""),
+                    title: incrementalOnly
+                      ? getTermTooltip("sidecar_model", activeLocale, "仅提炼尚未生成旁路摘要的新轮次（自动跳过已完成轮次，绝不重复耗费 Token）")
+                      : "当前已关闭「仅增量处理」，点击将重新提炼全部未手动编辑的轮次",
+                    onClick: () => triggerAnalyze(incrementalOnly ? "turns-missing" : "turns-all"),
+                  }, incrementalOnly
+                    ? (unsummarizedTurns > 0 ? t("btn.extract", { n: unsummarizedTurns }) : t("btn.extractAllDone"))
+                    : t("btn.reextractAll", { n: stats.totalTurns || 0 })
                   ),
                   stats.summaryCompactions > 0
                     ? h("button", {
                         type: "button",
-                        className: "dit-btn warn",
-                        title: getTermTooltip("compaction_audit", activeLocale, "比对压缩摘要与原始需求，揪出遗漏原意"),
-                        onClick: () => triggerAnalyze("compactions"),
-                      }, t("btn.audit", { n: stats.summaryCompactions }))
+                        className: "dit-btn" + (!incrementalOnly || unauditedCompactions > 0 ? " warn" : ""),
+                        title: incrementalOnly
+                          ? getTermTooltip("compaction_audit", activeLocale, "仅审计尚未审计过的压缩点（自动跳过已审压缩；全量重审请使用单独的「重审全部压缩」选项）")
+                          : "当前已关闭「仅增量处理」，点击将全量重审所有压缩点",
+                        onClick: () => triggerAnalyze(incrementalOnly ? "compactions-missing" : "compactions-all"),
+                      }, incrementalOnly
+                        ? (unauditedCompactions > 0
+                            ? t("btn.auditPending", { n: unauditedCompactions })
+                            : t("btn.auditAllDone", { n: stats.summaryCompactions }))
+                        : t("btn.reauditAll", { n: stats.summaryCompactions })
+                      )
+                    : null,
+                  incrementalOnly && settings.showReauditAllBtn && stats.summaryCompactions > 0
+                    ? h("button", {
+                        type: "button",
+                        className: "dit-btn",
+                        title: "单独选项：强制重新审计当前会话的全部压缩点（覆盖已有审计结果）",
+                        onClick: () => triggerAnalyze("compactions-all"),
+                      }, t("btn.reauditAllShort"))
                     : null
                 ),
             h("button", {
@@ -5858,7 +5989,15 @@
                       className: "dit-btn warn",
                       disabled: analysisStatus.running,
                       onClick: () => triggerAnalyze("compactions", { compactionId: c.compactionId }),
-                    }, audit ? "重新深度审计" : "子代理深度审计遗漏原意")
+                    }, audit ? "重新深度审计此压缩" : "子代理深度审计此压缩")
+                  : null,
+                c.kind === "summary" && unauditedCompactions > (audit ? 0 : 1)
+                  ? h("button", {
+                      type: "button",
+                      className: "dit-btn",
+                      disabled: analysisStatus.running,
+                      onClick: () => triggerAnalyze("compactions-missing"),
+                    }, t("btn.auditRest", { n: unauditedCompactions }))
                   : null,
                 h("button", {
                   type: "button",
@@ -6231,14 +6370,26 @@
               );
             } else if (reportTab === "compactions") {
               const highLost = allLost.filter((x) => x.severity === "high");
+              const unauditedComps = summaryComps.filter((c) => c.summaryText && !c.audit);
               tabBody = h(react.Fragment, null,
                 h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
                   h("button", {
                     type: "button",
-                    className: "dit-btn warn",
+                    className: unauditedComps.length > 0 ? "dit-btn warn" : "dit-btn",
+                    disabled: analysisStatus.running || unauditedComps.length === 0,
+                    title: "仅审计尚未审计过的压缩点，自动跳过已有审计结果的压缩点",
+                    onClick: () => triggerAnalyze("compactions-missing"),
+                  }, unauditedComps.length > 0
+                    ? `⚡ ${t("btn.auditPending", { n: unauditedComps.length })}`
+                    : `✓ ${t("btn.auditAllDone", { n: summaryComps.length })}`
+                  ),
+                  h("button", {
+                    type: "button",
+                    className: "dit-btn",
                     disabled: analysisStatus.running || summaryComps.length === 0,
-                    onClick: () => triggerAnalyze("compactions"),
-                  }, `审计全部压缩点 (${summaryComps.length})`),
+                    title: "单独选项：强制重新审计全部压缩点（即使已审计过也会重新运行并覆盖结果）",
+                    onClick: () => triggerAnalyze("compactions-all"),
+                  }, t("btn.reauditAll", { n: summaryComps.length })),
                   allMissingPins.length > 0
                     ? h("button", {
                         type: "button",
@@ -6724,6 +6875,7 @@
                     renderToggleRow("showFloatingPill", "settings.opt.showFloatingPill", "settings.opt.showFloatingPill.desc"),
                     renderToggleRow("showInputTrigger", "settings.opt.showInputTrigger", "settings.opt.showInputTrigger.desc"),
                     renderToggleRow("compactToolbar", "settings.opt.compactToolbar", "settings.opt.compactToolbar.desc"),
+                    renderToggleRow("showReauditAllBtn", "settings.opt.showReauditAllBtn", "settings.opt.showReauditAllBtn.desc"),
                     renderToggleRow("showSubbar", "settings.opt.showSubbar", "settings.opt.showSubbar.desc")
                   )
                 ),
@@ -6746,6 +6898,7 @@
                 h("div", { className: "dit-set-section" },
                   h("div", { className: "dit-set-sec-title" }, "🤖 " + t("settings.sec.autoLlm")),
                   h("div", { className: "dit-set-grid" },
+                    renderToggleRow("incrementalOnly", "settings.opt.incrementalOnly", "settings.opt.incrementalOnly.desc"),
                     renderToggleRow("autoAnalyzeOnTurnEnd", "settings.opt.autoAnalyzeOnTurnEnd", "settings.opt.autoAnalyzeOnTurnEnd.desc"),
                     renderToggleRow("autoAuditOnCompaction", "settings.opt.autoAuditOnCompaction", "settings.opt.autoAuditOnCompaction.desc"),
                     h("div", { className: "dit-set-row" },
@@ -6765,6 +6918,24 @@
                         ].map(([ms, lbl]) => h("option", { key: ms, value: String(ms) }, lbl))
                       )
                     )
+                  )
+                ),
+                h("div", { className: "dit-set-section" },
+                  h("div", { className: "dit-set-sec-title" }, "🔁 " + t("settings.sec.manualFull")),
+                  h("div", { className: "dit-set-sec-desc" }, t("settings.sec.manualFullDesc")),
+                  h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 } },
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn warn",
+                      disabled: analysisStatus.running || !stats.summaryCompactions,
+                      onClick: () => { setSettingsTab(null); triggerAnalyze("compactions-all"); },
+                    }, t("btn.reauditAll", { n: stats.summaryCompactions || 0 })),
+                    h("button", {
+                      type: "button",
+                      className: "dit-btn",
+                      disabled: analysisStatus.running || !stats.totalTurns,
+                      onClick: () => { setSettingsTab(null); triggerAnalyze("turns-all"); },
+                    }, t("btn.reextractAll", { n: stats.totalTurns || 0 }))
                   )
                 ),
                 h("div", { className: "dit-set-section" },

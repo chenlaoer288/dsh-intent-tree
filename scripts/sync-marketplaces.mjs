@@ -30,7 +30,7 @@ const flag = (k, def) => {
   return v && !v.startsWith("--") ? v : def;
 };
 
-const VERSION = String(flag("--version", pkg.version || "0.6.0")).replace(/^v/, "").trim();
+const VERSION = String(flag("--version", pkg.version || "0.6.1")).replace(/^v/, "").trim();
 const OWNER = "chenlaoer288";
 const REPO = "dsh-intent-tree";
 const TOKEN = String(process.env.MARKETPLACE_PR_TOKEN || process.env.GITHUB_TOKEN || "").trim();

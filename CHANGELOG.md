@@ -4,6 +4,25 @@
 
 ---
 
+## [0.6.1] - 2027-01-02
+
+> GitHub Release: [v0.6.1](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.6.1)
+
+### 修复与新增 (Fixed & Added — 严格增量提炼/审计与独立「重审全部压缩」选项)
+- **彻底解决重复审计压缩与重复提炼摘要问题（4 处根因修复）**：
+  - **压缩审计默认仅处理未审项**：修复原先 `mode: "compactions"` 与后台 `compaction/end` 自动触发每次都会从头重审全部历史压缩点的问题；顶栏按钮拆分为纯增量 `turns-missing`（仅提炼未析轮次）与 `compactions-missing`（仅审计未审压缩点），不再互相捆绑或重复烧 Token。
+  - **修复已完成轮次摘要被 `endSeq` 漂移误清空**：当 `assistant/attempt`、`workspace/changes`、`todo/write` 等尾部事件造成已结束轮次的 `endSeq` 变化但对话内容未增加时，自动保留 `source === "llm"` 提炼结果（兼容旧版本缓存指纹），并持久化 `analyzedAssistantCount` / `analyzedPromptCount`。
+  - **加固并发写入与缓存回挂**：`writeTreePreservingUserEdits` 同步保护磁盘已有的 LLM 摘要与压缩审计结果；`buildSessionTreeFresh` 与 `/import` 新增 `summarySeq` 兜底映射防止压缩审计丢失；`/tree` `stats` 新增 `auditedCompactions` 与 `unauditedCompactions`。
+- **新增「仅增量处理」设置开关（`incrementalOnly`，默认开启）**：
+  - 位于 **`⚙️ 设置 → ⚡ 自动化策略`** 顶部（5 国语言全覆盖），开启后顶栏按钮实时显示剩余待处理数（`提炼摘要 (N未析)` / `摘要已全析`、`审计未审压缩 (N)` / `压缩已全审 (M)`），全部完成时点击零消耗并弹出友好提示；关闭后顶栏按钮切换为全量重跑。
+- **将「重审全部压缩」与「重炼全部摘要」拆分为单独选项**：
+  - 在 **`📊 报告 → ⚡ 压缩审查`** 中将 `⚡ 审计未审压缩 (N)` 与独立的 **`↻ 重审全部压缩 (M)`** 明确分离；
+  - 在 **`⚙️ 设置 → ⚡ 自动化策略`** 新增「手动全量重跑（单独选项）」操作区，提供 **`↻ 重审全部压缩`** 与 **`↻ 重炼全部摘要`** 一键触发；
+  - 在 **`⚙️ 设置 → 🎨 布局与显示`** 新增可选开关 **`顶栏显示独立「↻ 重审全部压缩」按钮`**（`showReauditAllBtn`，默认关闭，按需常驻顶栏）。
+- **测试覆盖**：新增第 14 项全链路单测，覆盖增量跳过、`endSeq` 漂移保留、`turns-missing` / `turns-all` / `compactions-missing` / `compactions-all` 模式、`incrementalOnly` 切换与 5 国语言新增词条校验（`14/14` 通过）。
+
+---
+
 ## [0.6.0] - 2026-12-31
 
 > GitHub Release: [v0.6.0](https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.6.0)

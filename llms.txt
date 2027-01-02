@@ -5,9 +5,9 @@
 ## Canonical Metadata
 
 - **Package**: `dsh-intent-tree`
-- **Version**: `0.6.0`
+- **Version**: `0.6.1`
 - **Repository**: https://github.com/chenlaoer288/dsh-intent-tree
-- **Latest Release Tarball**: https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz
+- **Latest Release Tarball**: https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.1/dsh-intent-tree-0.6.1.tgz
 - **License**: MIT
 - **Runtime Dependencies**: `0` (pure Node.js ESM + DSH host React; standalone popout uses bundled `lib/mini-react.js`)
 - **Node.js Engine**: `>=22.0.0`
@@ -47,7 +47,7 @@ node scripts/install.mjs --profile web --copy
 ### Web-Only via Official DSH CLI
 
 ```bash
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.1/dsh-intent-tree-0.6.1.tgz
 ```
 
 ### Uninstall & Tests
@@ -55,7 +55,7 @@ dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/rel
 ```bash
 node scripts/uninstall.mjs              # Keep cached analysis under ~/.dsh/data/dsh-intent-tree
 node scripts/uninstall.mjs --purge-data # Remove plugin and all cached analysis
-npm test                                # Runs 13 unit & integration tests (node --test test/*.test.mjs)
+npm test                                # Runs 14 unit & integration tests (node --test test/*.test.mjs)
 ```
 
 After install, restart DeepSeek Harness. Open via `Alt+Shift+T` (Windows/Linux), `⌥⇧T` (macOS), the composer `🌳 树` button, the hideable floating pill, or the native `原意树` conversation tab.
@@ -86,13 +86,13 @@ All routes are served on DSH's local `webServer` under prefix `/dsh-intent-tree`
 | `GET` | `/sessions?limit=60` | List recent sessions with resolved titles | DSH / Popout |
 | `GET` | `/tree?sessionId=<id>&force=0\|1` | Get merged structured tree, compactions, pins, official task trees, and context health | DSH / Popout |
 | `GET` | `/turn-raw?sessionId=<id>&turn=<n>` | Fetch lossless verbatim user prompts, assistant replies, tools, errors, files, and todos for a single turn | DSH / Popout |
-| `POST` | `/analyze` | Start incremental/full/single-turn/compaction sidecar LLM analysis (`mode`: `missing`\|`all`\|`turn`\|`compactions`) | DSH / Popout |
+| `POST` | `/analyze` | Start incremental/full/single-turn/compaction sidecar LLM analysis (`mode`: `turns-missing`\|`turns-all`\|`compactions-missing`\|`compactions-all`\|`missing`\|`all`\|`turn`\|`compactions`; respects `incrementalOnly` default `true`) | DSH / Popout |
 | `GET` | `/analyze/status?sessionId=<id>` | Poll running/finished sidecar analysis progress | DSH / Popout |
 | `POST` | `/analyze/stop` | Abort active sidecar analysis for a session | DSH / Popout |
 | `POST` | `/node/update` | Update mainline goal (`lockMainline`) or inline-edit a turn node (`branch`, `title`, `userTask`, `didWhat`, `status`, `completion`, `openIssues`) | DSH / Popout |
 | `POST` | `/pin` | Manage Pinned Intent Anchors (`action`: `toggle`\|`add`\|`remove`) | DSH / Popout |
 | `POST` | `/import` | Safely merge an exported `.intent-tree.json` snapshot (goal, pins, edits, audits; max 4MB) into a session | DSH / Popout |
-| `POST` | `/settings` | Persist plugin-isolated settings (language `auto\|zh-CN\|zh-TW\|en\|ja\|ko`, sidecar provider/model/reasoningEffort/batchSize, 12 layout/visibility toggles, granular turn/compaction automation policies, or `{ reset: true }`) | DSH / Popout |
+| `POST` | `/settings` | Persist plugin-isolated settings (language `auto\|zh-CN\|zh-TW\|en\|ja\|ko`, sidecar provider/model/reasoningEffort/batchSize, `incrementalOnly`, 13 layout/visibility toggles including `showReauditAllBtn`, granular turn/compaction automation policies, or `{ reset: true }`) | DSH / Popout |
 | `GET` | `/model-info?provider=<p>&model=<m>` | Probe native `reasoningEffort` levels supported by a model | DSH / Popout |
 | `GET` | `/errors?limit=50` | Read persisted error diagnostics | DSH / Popout |
 | `POST` | `/errors` | Append client/plugin error record | DSH / Popout |
@@ -125,5 +125,5 @@ All routes are served on DSH's local `webServer` under prefix `/dsh-intent-tree`
 - [client.js](./client.js): Full web UI (workflow tree canvas, list view, vertical mobile mode, 5-tab report center, handoff builder, SVG sawtooth radar, lossless turn peek, cross-window SSE sync)
 - [scripts/install.mjs](./scripts/install.mjs): Cross-platform Desktop & Web installer with automatic backup
 - [scripts/uninstall.mjs](./scripts/uninstall.mjs): Clean uninstaller with optional `--purge-data`
-- [test/intent-tree.test.mjs](./test/intent-tree.test.mjs): Comprehensive automated test suite (13 tests)
+- [test/intent-tree.test.mjs](./test/intent-tree.test.mjs): Comprehensive automated test suite (14 tests)
 - [screenshots.json](./screenshots.json): Raster screenshot index for `awesome-dsh-plugin` marketplace

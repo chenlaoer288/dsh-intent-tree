@@ -9,11 +9,11 @@
 *把 50～200+ 轮长对话零成本梳理为主/支线结构树，透视每一次压缩遗漏的用户原意，融合官方任务树进度，支持跨屏置顶浮窗、一键 Quote 召回与带回读握手的零失真交接。*
 
 <p>
-  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.6.0"><img src="https://img.shields.io/badge/Release-v0.6.0-3b6cff?style=flat-square" alt="Release v0.6.0" /></a>
+  <a href="https://github.com/chenlaoer288/dsh-intent-tree/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/Release-v0.6.1-3b6cff?style=flat-square" alt="Release v0.6.1" /></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x%20%7C%200.3.x%20%7C%200.4.1--alpha-6366f1?style=flat-square" alt="DSH Compatibility" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22-10b981?style=flat-square" alt="Node.js >= 22" /></a>
   <img src="https://img.shields.io/badge/Dependencies-0-f59e0b?style=flat-square" alt="Zero Dependencies" />
-  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-13%2F13%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
+  <a href="./test/intent-tree.test.mjs"><img src="https://img.shields.io/badge/Tests-14%2F14%20Passing-22c55e?style=flat-square" alt="Tests Passing" /></a>
   <img src="https://img.shields.io/badge/i18n-5%20Languages%20%2B%20Auto-0ea5e9?style=flat-square" alt="5 Languages + Auto" />
   <a href="./llms.txt"><img src="https://img.shields.io/badge/AI%20Docs-llms.txt%20%7C%20AGENTS.md-8b5cf6?style=flat-square" alt="llms.txt & AGENTS.md" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" /></a>
@@ -176,8 +176,8 @@ node scripts/install.mjs --profile web --copy
 ### 方式二：通过官方 `dsh plugin` CLI 安装（仅 Web 端）
 
 ```bash
-# 直接从 v0.6.0 Release Tarball 安装（免 git clone）
-dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz
+# 直接从 v0.6.1 Release Tarball 安装（免 git clone）
+dsh plugin --profile web add https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.1/dsh-intent-tree-0.6.1.tgz
 
 # 或从本地目录安装
 dsh plugin --profile web add file:/path/to/dsh-intent-tree
@@ -219,7 +219,7 @@ node scripts/uninstall.mjs --purge-data # 移除插件并彻底清空本地分�
 | Field | Value |
 | :--- | :--- |
 | **Package / Plugin ID** | `dsh-intent-tree` (`原意进程树`) |
-| **Current Version** | `0.6.0` |
+| **Current Version** | `0.6.1` |
 | **DSH Compatibility** | `>=0.2.0-rc.2 <0.5.0-0` (Verified: `0.4.1-alpha.1`, `0.4.0-rc.2`, `0.4.0-rc.1`, `0.3.0-rc.x`, `0.2.2-rc.5`) |
 | **Node.js Engine** | `>=22.0.0` (Pure ESM) |
 | **Runtime Dependencies** | `0` (Zero third-party npm packages; optional peer `@deepseek-ai/cordis >=4.0.0 <5.0.0`) |
@@ -227,8 +227,8 @@ node scripts/uninstall.mjs --purge-data # 移除插件并彻底清空本地分�
 | **Client UI Slots** | `client.js` → `shell.overlay`, `conversation.view`, `conversation.input.right` |
 | **HTTP API Prefix** | `/dsh-intent-tree/*` (`/health`, `/sessions`, `/tree`, `/turn-raw`, `/analyze`, `/analyze/status`, `/analyze/stop`, `/node/update`, `/pin`, `/import`, `/settings`, `/model-info`, `/errors`, `/popout`, `/popout/topmost`, `/standalone`, `/bridge/stream`, `/bridge/state`, `/bridge/release`) |
 | **Storage & Privacy** | Read-only `.jsonl.zstd` logs; atomic local store `$DSH_HOME/data/dsh-intent-tree/`; zero external telemetry; loopback-only 256-bit popout token |
-| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.0/dsh-intent-tree-0.6.0.tgz` |
-| **Verification Command** | `npm test` (`13/13` passing via `node --test test/*.test.mjs`) |
+| **Release Tarball** | `https://github.com/chenlaoer288/dsh-intent-tree/releases/download/v0.6.1/dsh-intent-tree-0.6.1.tgz` |
+| **Verification Command** | `npm test` (`14/14` passing via `node --test test/*.test.mjs`) |
 
 </details>
 
@@ -272,7 +272,7 @@ flowchart LR
 ## 🛠️ 开发、测试与开源协议
 
 ```bash
-npm test   # 运行全部 13 项单元与集成测试（node --test test/*.test.mjs）
+npm test   # 运行全部 14 项单元与集成测试（node --test test/*.test.mjs）
 ```
 
 * 发现 Bug 或有新功能建议？欢迎提交 [GitHub Issue](https://github.com/chenlaoer288/dsh-intent-tree/issues)，也欢迎参考 [`AGENTS.md`](./AGENTS.md) 参与贡献。
